@@ -1,7 +1,9 @@
 const types = require('./types');
+const eucKrDecoder = new TextDecoder('euc-kr');
 
-module.exports = function (buffer) {
-  let buf = { buffer, offset: 0 };
+module.exports = function (buffer, options) {
+  let encoding = options && options.encoding === 'euc-kr' ? 'euc-kr' : 'ascii';
+  let buf = { buffer, offset: 0, encoding };
 
   let data = base(buf, undefined, 10);
 
@@ -179,7 +181,11 @@ function readString(buf) {
   if (length > 1024) throw new Error('string is longer than 1024 ' + length + ', probably not valid uif file. offset: ' + buf.offset);
   let offset = buf.offset;
   buf.offset += length;
-  return buf.buffer.slice(offset, offset + length).toString('ascii');
+  let slice = buf.buffer.slice(offset, offset + length);
+  if (buf.encoding === 'euc-kr') {
+    return eucKrDecoder.decode(slice);
+  }
+  return slice.toString('ascii');
 }
 
 function readBuffer(buf, length) {

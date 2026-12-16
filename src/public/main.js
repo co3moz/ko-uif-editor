@@ -4,6 +4,7 @@ let picked;
 let changed = false;
 let lock = false;
 let renderToken = 0;
+let lastUploadedFile = null;
 let resourceObj = {};
 let resourceBlob = {};
 
@@ -310,6 +311,7 @@ $("li.new").on("click", function () {
     ],
   };
 
+  lastUploadedFile = null;
   resetUifBrowserSelection();
   render(_new, "custom." + Date.now() + ".uif");
 
@@ -321,6 +323,7 @@ $("li.close").on("click", function () {
     Metro.dialog.open(".closeDialog");
   } else {
     renderToken++;
+    lastUploadedFile = null;
     resetUifBrowserSelection();
     window.data = null;
     window.selectedFile = null;
@@ -350,6 +353,7 @@ $(".discard").on("click", function () {
   }
 
   renderToken++;
+  lastUploadedFile = null;
   resetUifBrowserSelection();
   window.data = null;
   window.selectedFile = null;
@@ -410,12 +414,13 @@ function download(blob, filename) {
 }
 
 function loadFile(file) {
+  lastUploadedFile = file;
   loading(0, "uploading..");
 
   let formData = new FormData();
   formData.append("uif", file);
 
-  fetch("/uif2json", {
+  fetch("/uif2json?encoding=" + encodeURIComponent(getParseEncoding()), {
     method: "POST",
     body: formData,
   })
@@ -1306,6 +1311,36 @@ const $uifSelect = $("#uif-select");
 const $uifFilter = $("#uif-filter");
 const $uifCounter = $("#uif-counter");
 const $uifStatus = $("#uif-status");
+const $uifEucKr = $("#uif-euckr");
+
+if (localStorage.getItem("uif_euckr") === "true") {
+  $uifEucKr.prop("checked", true);
+}
+
+function getParseEncoding() {
+  return $uifEucKr.is(":checked") ? "euc-kr" : "ascii";
+}
+
+$uifEucKr.on("change", function () {
+  if (
+    changed &&
+    (uifCurrentIndex >= 0 || lastUploadedFile) &&
+    !window.confirm("Unsaved changes will be lost. Continue?")
+  ) {
+    this.checked = !this.checked;
+    this.blur();
+    return;
+  }
+
+  localStorage.setItem("uif_euckr", this.checked ? "true" : "false");
+  this.blur();
+
+  if (uifBrowserEnabled && uifCurrentIndex >= 0) {
+    loadUifAt(uifCurrentIndex);
+  } else if (lastUploadedFile) {
+    loadFile(lastUploadedFile);
+  }
+});
 
 function setUifStatus(text, isError) {
   $uifStatus.text(text || "");
@@ -1384,11 +1419,11 @@ function applyUifFilter() {
   populateUifSelect();
 }
 
-function cacheSetUifJson(filename, text) {
-  if (uifJsonCache.has(filename)) {
-    uifJsonCache.delete(filename);
+function cacheSetUifJson(cacheKey, text) {
+  if (uifJsonCache.has(cacheKey)) {
+    uifJsonCache.delete(cacheKey);
   }
-  uifJsonCache.set(filename, text);
+  uifJsonCache.set(cacheKey, text);
   if (uifJsonCache.size > UIF_CACHE_LIMIT) {
     const oldest = uifJsonCache.keys().next().value;
     uifJsonCache.delete(oldest);
@@ -1396,13 +1431,21 @@ function cacheSetUifJson(filename, text) {
 }
 
 async function fetchUifJsonText(filename, signal) {
-  if (uifJsonCache.has(filename)) {
-    return uifJsonCache.get(filename);
+  const encoding = getParseEncoding();
+  const cacheKey = encoding + ":" + filename;
+  if (uifJsonCache.has(cacheKey)) {
+    return uifJsonCache.get(cacheKey);
   }
 
-  const res = await fetch("/uif-json/" + encodeURIComponent(filename), {
-    signal,
-  });
+  const res = await fetch(
+    "/uif-json/" +
+      encodeURIComponent(filename) +
+      "?encoding=" +
+      encodeURIComponent(encoding),
+    {
+      signal,
+    }
+  );
   const text = await res.text();
   if (!res.ok) {
     let msg = "Load failed";
@@ -1413,7 +1456,7 @@ async function fetchUifJsonText(filename, signal) {
     throw new Error(msg);
   }
 
-  cacheSetUifJson(filename, text);
+  cacheSetUifJson(cacheKey, text);
   return text;
 }
 
@@ -1421,12 +1464,13 @@ function prefetchNeighborUifs(index) {
   const len = uifFilteredFiles.length;
   if (len <= 1) return;
 
+  const encoding = getParseEncoding();
   const neighbors = [
     uifFilteredFiles[(index + 1) % len],
     uifFilteredFiles[(index - 1 + len) % len],
   ];
   for (const name of neighbors) {
-    if (name && !uifJsonCache.has(name)) {
+    if (name && !uifJsonCache.has(encoding + ":" + name)) {
       fetchUifJsonText(name).catch(() => {});
     }
   }
@@ -1445,6 +1489,8 @@ async function loadUifAt(index) {
     }
     return;
   }
+
+  lastUploadedFile = null;
 
   const wrapped = ((index % len) + len) % len;
   const filename = uifFilteredFiles[wrapped];
@@ -1546,7 +1592,7 @@ document.addEventListener("keydown", function (e) {
   const active = document.activeElement;
   if (
     active &&
-    (active.tagName === "INPUT" ||
+    ((active.tagName === "INPUT" && active.type !== "checkbox") ||
       active.tagName === "TEXTAREA" ||
       active.isContentEditable)
   ) {

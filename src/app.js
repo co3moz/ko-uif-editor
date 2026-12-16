@@ -50,10 +50,11 @@ app.post('/uif2json', (req, res) => {
         throw new Error('no file');
       }
 
+      let encoding = req.query.encoding === 'euc-kr' ? 'euc-kr' : 'ascii';
       let begin = process.hrtime();
-      let json = uif2json(req.file.buffer);
+      let json = uif2json(req.file.buffer, { encoding });
       let time = process.hrtime(begin).reduce((n, x, i) => i == 0 ? x * 1000 : n + x / 1e6, 0);
-      console.log('uif2json request. took: %sms size: %d', time, req.file.buffer.length);
+      console.log('uif2json request (%s). took: %sms size: %d', encoding, time, req.file.buffer.length);
       res.send(json);
     } catch (err) {
       res.status(400);
@@ -121,10 +122,11 @@ app.get('/uif-json/:name', (req, res) => {
     }
 
     try {
+      let encoding = req.query.encoding === 'euc-kr' ? 'euc-kr' : 'ascii';
       let begin = process.hrtime();
-      let json = uif2json(buffer);
+      let json = uif2json(buffer, { encoding });
       let time = process.hrtime(begin).reduce((n, x, i) => i == 0 ? x * 1000 : n + x / 1e6, 0);
-      console.log('uif-json request (%s). took: %sms size: %d', name, time, buffer.length);
+      console.log('uif-json request (%s, %s). took: %sms size: %d', name, encoding, time, buffer.length);
       res.send(json);
     } catch (parseErr) {
       res.status(400);
