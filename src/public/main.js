@@ -394,7 +394,7 @@ $("li.save").on("click", function () {
         throw data;
       }
 
-      download(await response.blob(), selectedFile);
+      download(await response.blob(), String(selectedFile).split(/[\\/]/).pop());
     })
     .catch((err) => {
       Metro.toast.create(
@@ -1085,7 +1085,10 @@ async function fillWithImageTexture(div, image, silent) {
     } else {
       div.style.backgroundImage =
         'url("/resource/' +
-        image.texture.replace(/\\/g, "/").replace(/\.[^.]+$/, ".png") +
+        image.texture
+          .replace(/\\/g, "/")
+          .replace(/^\/+/, "")
+          .replace(/\.[^.]+$/, ".png") +
         '")';
     }
 
@@ -1122,9 +1125,11 @@ function getImage(img) {
     });
   }
 
-  img = img.replace(/\\/g, "/").split(".");
-  img.pop();
-  img = img.join(".") + ".png";
+  const isBuiltIn = img === "/noimage.png";
+  if (!isBuiltIn) {
+    img = img.replace(/\\/g, "/").replace(/^\/+/, "");
+    img = img.replace(/\.[^.]+$/, ".png");
+  }
 
   if (_imageCache[img]) {
     return _imageCache[img];
@@ -1132,7 +1137,7 @@ function getImage(img) {
 
   return new Promise((resolve) => {
     let imgDom = document.createElement("img");
-    imgDom.src = img[0] == "/" ? img : "/resource/" + img;
+    imgDom.src = isBuiltIn ? img : "/resource/" + img;
     imgDom.onload = function () {
       _imageCache[img] = { image: imgDom };
       resolve({ image: imgDom });
@@ -1438,9 +1443,9 @@ async function fetchUifJsonText(filename, signal) {
   }
 
   const res = await fetch(
-    "/uif-json/" +
+    "/uif-json?file=" +
       encodeURIComponent(filename) +
-      "?encoding=" +
+      "&encoding=" +
       encodeURIComponent(encoding),
     {
       signal,
