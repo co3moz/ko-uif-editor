@@ -12,13 +12,14 @@ function base(buf, type, depth) {
   if (!depth) throw new Error('depth limit is 10, might not valid uif file. offset: ' + buf.offset)
   let obj = {};
   obj.name = readString(buf);
-  let manifest = readInteger(buf);
-  let childCount = manifest & 0xFF;
+  let childCount = readShort(buf);
+  let format = readShort(buf);
   obj.type = type;
-  let tail = manifest >>> 16;
   let children = childCount > 0 ? [] : undefined;
 
-  if (tail > 16) throw new Error('max tail is 16, probably not valid uif file. offset: ' + buf.offset);
+  if (format != 0 && format != 1 && format != 2) {
+    throw new Error('unknown format? format:' + format + ' offset: ' + buf.offset);
+  }
 
   for (let i = 0; i < childCount; i++) {
     let childType = readInteger(buf);
@@ -41,7 +42,9 @@ function base(buf, type, depth) {
   obj.tooltip = readString(buf);
   obj.sndOpen = readString(buf);
   obj.sndClose = readString(buf);
-  obj.tail = readArray(buf, tail);
+  if (format >= 2) {
+    obj.extra = readShort(buf);
+  }
 
   switch (type || 0) {
     case types.BASE:
@@ -73,7 +76,9 @@ function base(buf, type, depth) {
       }
       obj.color = readArray(buf, 4);
       obj.text = readString(buf);
-      obj.unk = readInteger(buf);
+      if (format >= 1) {
+        obj.lineSpacing = readInteger(buf);
+      }
 
       obj.color = [obj.color[2], obj.color[1], obj.color[0], obj.color[3]]; // rgba
       break;
@@ -206,4 +211,11 @@ function pruneEmptyOnes(data) {
       pruneEmptyOnes(child);
     }
   }
+}
+
+
+
+global.peek = function peek(buf, length, offset = 0) {
+  offset += buf.offset;
+  return Array.from(buf.buffer.slice(offset, offset + length));
 }

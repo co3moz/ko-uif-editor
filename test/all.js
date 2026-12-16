@@ -3,34 +3,9 @@ const uif2json = require('../src/lib/uif2json');
 const json2uif = require('../src/lib/json2uif');
 const fs = require('fs');
 const path = require('path');
-const UIF_DIR = 'C:\\ko\\SexyKO\\UI_UNPACK';
+const UIF_DIR = path.resolve(__dirname);
 
-const skip = [
-  'ka_page_quest_us.uif',
-  'ka_page_quest.uif',
-  'ka_hotkey_us.uif',
-  'ka_hotkey.uif',
-  'ka_characterselect.uif',
-  'ka_characterselect_us.uif',
-  'ka_change_us.uif',
-  'ka_change.uif',
-  'ka_page_friends.uif',
-  'ka_page_friends_us.uif',
-  'ka_page_knights_union_sub_us.uif',
-  'ka_page_knights_union_sub.uif',
-  'ka_page_knights_union_main.uif',
-  'ka_page_knights_union_main_us.uif',
-  'ka_page_clan.uif',
-  'ka_page_clan_us.uif',
-  'ka_page_knights.uif',
-  'ka_page_knights_us.uif',
-  'co_login.uif',
-  'co_login_us.uif',
-  'ka_page_state.uif',
-  'ka_page_state_us.uif',
-  'ka_partyboard_us.uif',
-  'ka_partyboard.uif',
-];
+const skip = [];
 
 fs.readdir(UIF_DIR, async (err, files) => {
   if (err) {

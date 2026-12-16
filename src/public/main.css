@@ -1,4 +1,11 @@
-#view>* {
+@font-face {
+  font-family: "굴림";
+  font-weight: normal;
+  font-style: normal;
+  src: url("./Gulim-01.ttf"); /*this can be an url*/
+}
+
+#view > * {
   box-shadow: 0 0 0 1px rgba(0, 255, 170, 0.8);
 }
 
@@ -13,27 +20,30 @@
 }
 
 [uif].hover {
-  box-shadow: 0 0 0 1px inset rgba(0, 255, 170, 0.8), 0 0 0 1px rgba(0, 255, 170, 0.8); 
+  box-shadow: 0 0 0 1px inset rgba(0, 255, 170, 0.8),
+    0 0 0 1px rgba(0, 255, 170, 0.8);
 }
 
 [uif].picked {
-  box-shadow: 0 0 0 1px inset rgba(255, 255, 0, 0.8), 0 0 0 1px rgba(255, 255, 0, 0.8);
+  box-shadow: 0 0 0 1px inset rgba(255, 255, 0, 0.8),
+    0 0 0 1px rgba(255, 255, 0, 0.8);
 }
 
 [uif]:hover {
-  box-shadow: 0 0 0 1px inset rgba(255, 0, 0, 0.8), 0 0 0 1px rgba(255, 0, 0, 0.8);
+  box-shadow: 0 0 0 1px inset rgba(255, 0, 0, 0.8),
+    0 0 0 1px rgba(255, 0, 0, 0.8);
 }
 
 [uif].picked:hover {
-  box-shadow: 0 0 0 1px inset rgba(60, 255, 0, 0.8), 0 0 0 1px rgba(60, 255, 0, 0.8);
+  box-shadow: 0 0 0 1px inset rgba(60, 255, 0, 0.8),
+    0 0 0 1px rgba(60, 255, 0, 0.8);
 }
-
 
 .tree span.sub {
   color: yellow;
 }
 
-.tree .current>.caption .sub {
+.tree .current > .caption .sub {
   color: orange;
 }
 
@@ -53,7 +63,7 @@
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #646464
+  background: #646464;
 }
 
 .cell-fixed {
@@ -83,7 +93,7 @@
   color: black;
   text-align: center;
   z-index: 2003;
-  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
   font-size: 27px;
 }
 
@@ -104,7 +114,7 @@
   color: white;
   text-align: center;
   z-index: 2003;
-  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
   font-size: 20px;
 }
 
@@ -115,7 +125,7 @@
   z-index: 2000;
   width: 100%;
   height: 100%;
-  background-color: rgba(0,0,0, 0.5);
+  background-color: rgba(0, 0, 0, 0.5);
 }
 
 .controls .frame:nth-child(1) .heading {
@@ -137,14 +147,14 @@
 .sp-replacer {
   background-color: #2b2b2b;
   color: #fff;
-  border-color: #585b5d!important;
+  border-color: #585b5d !important;
   margin: 5px 0;
 }
 
 .sp-container {
   background-color: #2b2b2b;
   color: #fff;
-  border-color: #585b5d!important;
+  border-color: #585b5d !important;
 }
 
 .sp-picker-container {
@@ -161,19 +171,18 @@
   -ms-user-select: none;
   user-select: none;
   border: 1px solid transparent !important;
-  padding: 0 .75rem !important;
-  font-size: .875rem !important;
+  padding: 0 0.75rem !important;
+  font-size: 0.875rem !important;
   line-height: 34px !important;
   height: 36px !important;
   cursor: pointer !important;
-  position: relative !important;;
-
+  position: relative !important;
 
   outline-color: #89b0ff !important;
   background-color: #0050ef !important;
   color: #fff !important;
   border-radius: 0 !important;
-  background-image: none!important;
+  background-image: none !important;
 }
 
 .sp-cancel {
