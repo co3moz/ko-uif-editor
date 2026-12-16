@@ -3,6 +3,7 @@ let view = document.querySelector("#view");
 let picked;
 let changed = false;
 let lock = false;
+let renderToken = 0;
 let resourceObj = {};
 let resourceBlob = {};
 
@@ -309,6 +310,7 @@ $("li.new").on("click", function () {
     ],
   };
 
+  resetUifBrowserSelection();
   render(_new, "custom." + Date.now() + ".uif");
 
   loading(100);
@@ -318,8 +320,11 @@ $("li.close").on("click", function () {
   if (changed) {
     Metro.dialog.open(".closeDialog");
   } else {
+    renderToken++;
+    resetUifBrowserSelection();
     window.data = null;
     window.selectedFile = null;
+    picked = null;
 
     $("li.new").css({ display: "block" });
     $("li.open").css({ display: "block" });
@@ -344,8 +349,11 @@ $(".discard").on("click", function () {
     return;
   }
 
+  renderToken++;
+  resetUifBrowserSelection();
   window.data = null;
   window.selectedFile = null;
+  picked = null;
 
   $("li.new").css({ display: "block" });
   $("li.open").css({ display: "block" });
@@ -421,8 +429,9 @@ function loadFile(file) {
 
       throw data;
     })
-    .then((data) => {
-      render(data, file.name);
+    .then(async (data) => {
+      resetUifBrowserSelection();
+      await render(data, file.name);
 
       loading(100);
     })
@@ -447,9 +456,25 @@ $('input[type="file"]').on("change", function () {
   $this.val(null);
 });
 
-async function render(data, file) {
+async function render(data, file, options) {
+  options = options || {};
+  const silent = !!options.silent;
+  const token = options.token != null ? options.token : ++renderToken;
+
+  window.total = count(data);
+  window.loaded = 0;
+
+  reverseChild(data);
+
+  let div = await BuildView(data, token, silent);
+  if (token !== renderToken || !div) {
+    return;
+  }
+
   window.data = data;
   window.selectedFile = file;
+  changed = false;
+  picked = null;
   // localStorage.setItem('data', JSON.stringify(data));
   // localStorage.setItem('selectedFile', selectedFile);
 
@@ -460,12 +485,9 @@ async function render(data, file) {
   $("li.save").css({ display: "block" });
   $("li.json").css({ display: "block" });
   $("li.close").css({ display: "block" });
-  window.total = count(data);
-  window.loaded = 0;
 
-  reverseChild(data);
-
-  let div = await BuildView(data);
+  $(".tree").empty();
+  $(".controls").empty();
 
   reverseChild(data);
 
@@ -473,14 +495,18 @@ async function render(data, file) {
 
   reverseChild(data);
 
-  loading(95, "steady..");
+  if (!silent) {
+    loading(95, "steady..");
+  }
 
   $(".tree").data("treeview").options.onNodeClick = treeClick;
 
   view.innerHTML = "";
   view.appendChild(div);
 
-  loading(100);
+  if (!silent) {
+    loading(100);
+  }
 }
 
 function treeClick(item) {
@@ -830,7 +856,7 @@ function getJSON(obj) {
   return item;
 }
 
-async function UpdateView(obj) {
+async function UpdateView(obj, silent) {
   let div = obj.div;
 
   // div.setAttribute('data-role', 'hint');
@@ -860,7 +886,7 @@ async function UpdateView(obj) {
   }
 
   if (obj.type == "image") {
-    await fillWithImageTexture(div, obj);
+    await fillWithImageTexture(div, obj, silent);
   }
 
   if (obj.type == "string") {
@@ -907,13 +933,13 @@ async function UpdateView(obj) {
     let up = images.find((x) => x.reserved == 2);
     let disable = images.find((x) => x.reserved == 3);
 
-    await fillWithImageTexture(div, normal);
+    await fillWithImageTexture(div, normal, silent);
 
-    div.onmouseenter = () => fillWithImageTexture(div, up);
-    div.onmouseleave = () => fillWithImageTexture(div, normal);
+    div.onmouseenter = () => fillWithImageTexture(div, up, true);
+    div.onmouseleave = () => fillWithImageTexture(div, normal, true);
     div.onmousedown = (e) =>
-      fillWithImageTexture(div, e.shiftKey ? disable : down);
-    div.onmouseup = () => fillWithImageTexture(div, up);
+      fillWithImageTexture(div, e.shiftKey ? disable : down, true);
+    div.onmouseup = () => fillWithImageTexture(div, up, true);
   }
 }
 
@@ -940,16 +966,19 @@ function IncChild(obj) {
   }
 }
 
-async function BuildView(obj) {
+async function BuildView(obj, token, silent) {
+  if (token != null && token !== renderToken) return null;
+
   let div = document.createElement("div");
   div.uif = obj;
   obj.div = div;
   window.loaded++;
-  loading((window.loaded / window.total) * 89 + 5);
+  if (!silent) {
+    loading((window.loaded / window.total) * 89 + 5);
+  }
 
-  await new Promise((resolve) => setTimeout(resolve, 5));
-
-  await UpdateView(obj);
+  await UpdateView(obj, silent);
+  if (token != null && token !== renderToken) return null;
 
   if (obj.children) {
     let children = obj.children;
@@ -960,8 +989,9 @@ async function BuildView(obj) {
     }
 
     for (let child of children) {
+      if (token != null && token !== renderToken) return null;
       child.father = obj;
-      let childDom = await BuildView(child);
+      let childDom = await BuildView(child, token, silent);
       if (childDom) {
         div.appendChild(childDom);
       }
@@ -1016,7 +1046,7 @@ function accessAndSet(obj, key, value) {
   return (obj[setKey] = value);
 }
 
-async function fillWithImageTexture(div, image) {
+async function fillWithImageTexture(div, image, silent) {
   if (!image) {
     div.style.backgroundImage = "url(noimage.png)";
     div.style.backgroundSize = undefined;
@@ -1025,7 +1055,9 @@ async function fillWithImageTexture(div, image) {
     return;
   }
 
-  loading(undefined, image.texture);
+  if (!silent) {
+    loading(undefined, image.texture);
+  }
   let imgData = await getImage(image.texture);
   div.style.opacity = 1;
 
@@ -1047,8 +1079,8 @@ async function fillWithImageTexture(div, image) {
       div.style.backgroundImage = 'url("' + resourceBlob[image.texture] + '")';
     } else {
       div.style.backgroundImage =
-        'url("http://localhost/resource/' +
-        image.texture.replace(/\\/g, "/").replace(".dxt", ".png") +
+        'url("/resource/' +
+        image.texture.replace(/\\/g, "/").replace(/\.[^.]+$/, ".png") +
         '")';
     }
 
@@ -1085,7 +1117,7 @@ function getImage(img) {
     });
   }
 
-  img = img.split(".");
+  img = img.replace(/\\/g, "/").split(".");
   img.pop();
   img = img.join(".") + ".png";
 
@@ -1095,7 +1127,7 @@ function getImage(img) {
 
   return new Promise((resolve) => {
     let imgDom = document.createElement("img");
-    imgDom.src = img[0] == "/" ? img : "http://localhost/resource/" + img;
+    imgDom.src = img[0] == "/" ? img : "/resource/" + img;
     imgDom.onload = function () {
       _imageCache[img] = { image: imgDom };
       resolve({ image: imgDom });
@@ -1258,3 +1290,296 @@ function fileDrop() {
 document.body.ondragover = function dragOverHandler(ev) {
   ev.preventDefault();
 };
+
+/* ---------- resource/uif quick browser ---------- */
+let uifBrowserEnabled = false;
+let uifAllFiles = [];
+let uifFilteredFiles = [];
+let uifCurrentFile = null;
+let uifCurrentIndex = -1;
+let uifAbortController = null;
+const uifJsonCache = new Map();
+const UIF_CACHE_LIMIT = 150;
+
+const $uifBrowser = $("#uif-browser");
+const $uifSelect = $("#uif-select");
+const $uifFilter = $("#uif-filter");
+const $uifCounter = $("#uif-counter");
+const $uifStatus = $("#uif-status");
+
+function setUifStatus(text, isError) {
+  $uifStatus.text(text || "");
+  $uifStatus.toggleClass("error", !!isError);
+}
+
+function updateUifCounter() {
+  const totalFiltered = uifFilteredFiles.length;
+  const totalAll = uifAllFiles.length;
+  const currentPos = uifCurrentIndex >= 0 ? uifCurrentIndex + 1 : 0;
+
+  if (totalFiltered !== totalAll) {
+    $uifCounter.text(`${currentPos} / ${totalFiltered} (${totalAll})`);
+  } else {
+    $uifCounter.text(`${currentPos} / ${totalAll}`);
+  }
+}
+
+function populateUifSelect() {
+  const frag = document.createDocumentFragment();
+  if (!uifFilteredFiles.length) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = uifAllFiles.length ? "No matching UIF" : "No UIF files found";
+    frag.appendChild(opt);
+  } else {
+    if (uifCurrentIndex < 0) {
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = `-- Select UIF (${uifFilteredFiles.length} files) --`;
+      frag.appendChild(placeholder);
+    }
+    for (let i = 0; i < uifFilteredFiles.length; i++) {
+      const name = uifFilteredFiles[i];
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = `${i + 1}. ${name}`;
+      frag.appendChild(opt);
+    }
+  }
+
+  $uifSelect.empty().append(frag);
+  if (uifCurrentIndex >= 0 && uifFilteredFiles[uifCurrentIndex]) {
+    $uifSelect.val(uifFilteredFiles[uifCurrentIndex]);
+  } else {
+    $uifSelect.val("");
+  }
+  updateUifCounter();
+}
+
+function resetUifBrowserSelection() {
+  if (!uifBrowserEnabled) return;
+  if (uifAbortController) {
+    uifAbortController.abort();
+    uifAbortController = null;
+  }
+  uifCurrentFile = null;
+  uifCurrentIndex = -1;
+  setUifStatus("");
+  if (uifAllFiles.length) {
+    populateUifSelect();
+  }
+}
+
+function applyUifFilter() {
+  const q = ($uifFilter.val() || "").trim().toLowerCase();
+  if (!q) {
+    uifFilteredFiles = uifAllFiles.slice();
+  } else {
+    uifFilteredFiles = uifAllFiles.filter((f) => f.toLowerCase().includes(q));
+  }
+
+  uifCurrentIndex = uifCurrentFile
+    ? uifFilteredFiles.indexOf(uifCurrentFile)
+    : -1;
+  populateUifSelect();
+}
+
+function cacheSetUifJson(filename, text) {
+  if (uifJsonCache.has(filename)) {
+    uifJsonCache.delete(filename);
+  }
+  uifJsonCache.set(filename, text);
+  if (uifJsonCache.size > UIF_CACHE_LIMIT) {
+    const oldest = uifJsonCache.keys().next().value;
+    uifJsonCache.delete(oldest);
+  }
+}
+
+async function fetchUifJsonText(filename, signal) {
+  if (uifJsonCache.has(filename)) {
+    return uifJsonCache.get(filename);
+  }
+
+  const res = await fetch("/uif-json/" + encodeURIComponent(filename), {
+    signal,
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    let msg = "Load failed";
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && parsed.err) msg = parsed.err;
+    } catch (e) {}
+    throw new Error(msg);
+  }
+
+  cacheSetUifJson(filename, text);
+  return text;
+}
+
+function prefetchNeighborUifs(index) {
+  const len = uifFilteredFiles.length;
+  if (len <= 1) return;
+
+  const neighbors = [
+    uifFilteredFiles[(index + 1) % len],
+    uifFilteredFiles[(index - 1 + len) % len],
+  ];
+  for (const name of neighbors) {
+    if (name && !uifJsonCache.has(name)) {
+      fetchUifJsonText(name).catch(() => {});
+    }
+  }
+}
+
+async function loadUifAt(index) {
+  const len = uifFilteredFiles.length;
+  if (!len) return;
+
+  if (
+    changed &&
+    !window.confirm("Unsaved changes will be lost. Continue?")
+  ) {
+    if (uifCurrentFile) {
+      $uifSelect.val(uifCurrentFile);
+    }
+    return;
+  }
+
+  const wrapped = ((index % len) + len) % len;
+  const filename = uifFilteredFiles[wrapped];
+
+  const hadPlaceholder = uifCurrentIndex < 0;
+  uifCurrentIndex = wrapped;
+  uifCurrentFile = filename;
+
+  if (hadPlaceholder) {
+    populateUifSelect();
+  } else {
+    $uifSelect.val(filename);
+    updateUifCounter();
+  }
+
+  if (uifAbortController) {
+    uifAbortController.abort();
+  }
+  const controller = new AbortController();
+  uifAbortController = controller;
+  const token = ++renderToken;
+
+  setUifStatus("loading...");
+
+  try {
+    const rawJson = await fetchUifJsonText(filename, controller.signal);
+    if (token !== renderToken) return;
+
+    const parsed = JSON.parse(rawJson);
+    await render(parsed, filename, { silent: true, token });
+    if (token !== renderToken) return;
+
+    setUifStatus("");
+    prefetchNeighborUifs(wrapped);
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    if (token !== renderToken) return;
+
+    const msg = err ? err.err || err.message : "Unknown";
+    setUifStatus("Error: " + msg, true);
+    Metro.toast.create("Error (" + filename + "): " + msg, null, 4000, "alert");
+  }
+}
+
+function stepUif(delta) {
+  const len = uifFilteredFiles.length;
+  if (!len) return;
+
+  if (uifCurrentIndex < 0) {
+    loadUifAt(delta >= 0 ? 0 : len - 1);
+  } else {
+    loadUifAt(uifCurrentIndex + delta);
+  }
+}
+
+$(".uif-prev").on("click", function () {
+  stepUif(-1);
+});
+
+$(".uif-next").on("click", function () {
+  stepUif(1);
+});
+
+$uifSelect.on("change", function () {
+  const val = this.value;
+  if (!val) return;
+  const idx = uifFilteredFiles.indexOf(val);
+  if (idx >= 0) {
+    loadUifAt(idx);
+  }
+});
+
+$uifFilter.on("input", function () {
+  applyUifFilter();
+});
+
+$uifFilter.on("keydown", function (e) {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    if (uifFilteredFiles.length) {
+      const idx = uifCurrentIndex >= 0 ? uifCurrentIndex : 0;
+      loadUifAt(idx);
+      this.blur();
+    }
+  } else if (e.key === "Escape") {
+    if (this.value) {
+      this.value = "";
+      applyUifFilter();
+    } else {
+      this.blur();
+    }
+  }
+});
+
+document.addEventListener("keydown", function (e) {
+  if (!uifBrowserEnabled) return;
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+
+  const active = document.activeElement;
+  if (
+    active &&
+    (active.tagName === "INPUT" ||
+      active.tagName === "TEXTAREA" ||
+      active.isContentEditable)
+  ) {
+    return;
+  }
+
+  if ($(".dialog.open").length || $(".window").length) {
+    return;
+  }
+
+  if (e.key === "ArrowRight" || e.key === "PageDown") {
+    e.preventDefault();
+    stepUif(1);
+  } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+    e.preventDefault();
+    stepUif(-1);
+  }
+});
+
+(async function initUifBrowser() {
+  try {
+    const res = await fetch("/uif-list");
+    if (!res.ok) return;
+    const body = await res.json();
+    if (!body || !body.available) {
+      return;
+    }
+    uifBrowserEnabled = true;
+    uifAllFiles = Array.isArray(body.files) ? body.files : [];
+    uifFilteredFiles = uifAllFiles.slice();
+    populateUifSelect();
+    $uifBrowser.addClass("visible");
+  } catch (err) {
+    // Keep browser hidden if resource/uif is unavailable
+  }
+})();

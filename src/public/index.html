@@ -102,8 +102,48 @@
               </div>
             </div>
           </div>
-          <div class="cell" style="min-width: 10px">
-            <div id="view"></div>
+          <div class="cell view-cell" style="min-width: 10px">
+            <div id="uif-browser" class="uif-browser">
+              <button
+                type="button"
+                class="button small secondary uif-prev"
+                title="Previous UIF (←)"
+              >
+                <span class="mif-chevron-left"></span>
+              </button>
+              <button
+                type="button"
+                class="button small secondary uif-next"
+                title="Next UIF (→)"
+              >
+                <span class="mif-chevron-right"></span>
+              </button>
+              <select
+                id="uif-select"
+                class="uif-select"
+                title="Files in resource/uif"
+              >
+                <option value="">Loading...</option>
+              </select>
+              <input
+                id="uif-filter"
+                class="uif-filter"
+                type="text"
+                placeholder="UIF filter..."
+                autocomplete="off"
+              />
+              <span id="uif-counter" class="uif-counter">0 / 0</span>
+              <span id="uif-status" class="uif-status"></span>
+              <span
+                class="uif-hint"
+                title="Keyboard shortcuts: Left / Right arrow keys (← / →)"
+              >
+                ← / →
+              </span>
+            </div>
+            <div id="view-wrap">
+              <div id="view"></div>
+            </div>
           </div>
         </div>
       </div>

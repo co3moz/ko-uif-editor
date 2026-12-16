@@ -1,10 +1,13 @@
 const express = require('express');
+const fs = require('fs');
 const multer = require('multer');
 const path = require('path');
 const bodyParser = require('body-parser');
 const compression = require('compression');
 const uif2json = require('./lib/uif2json');
 const json2uif = require('./lib/json2uif');
+
+const UIF_DIR = path.resolve(__dirname, '../resource/uif');
 
 
 const app = express();
@@ -78,6 +81,56 @@ app.post('/json2uif', jsonUpload, (req, res) => {
       err: err.message
     })
   }
+});
+
+app.get('/uif-list', (req, res) => {
+  fs.readdir(UIF_DIR, (err, entries) => {
+    if (err) {
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') {
+        return res.send({ available: false, files: [] });
+      }
+      res.status(500);
+      return res.send({ available: false, err: err.message });
+    }
+
+    const files = entries
+      .filter(name => name.toLowerCase().endsWith('.uif'))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+
+    res.send({ available: true, files });
+  });
+});
+
+app.get('/uif-json/:name', (req, res) => {
+  const name = req.params.name;
+  if (!name || path.basename(name) !== name || !name.toLowerCase().endsWith('.uif')) {
+    res.status(400);
+    return res.send({ err: 'invalid file name' });
+  }
+
+  const fullPath = path.resolve(UIF_DIR, name);
+  if (!fullPath.startsWith(UIF_DIR + path.sep)) {
+    res.status(400);
+    return res.send({ err: 'invalid file path' });
+  }
+
+  fs.readFile(fullPath, (err, buffer) => {
+    if (err) {
+      res.status(err.code === 'ENOENT' ? 404 : 500);
+      return res.send({ err: err.code === 'ENOENT' ? 'file not found' : err.message });
+    }
+
+    try {
+      let begin = process.hrtime();
+      let json = uif2json(buffer);
+      let time = process.hrtime(begin).reduce((n, x, i) => i == 0 ? x * 1000 : n + x / 1e6, 0);
+      console.log('uif-json request (%s). took: %sms size: %d', name, time, buffer.length);
+      res.send(json);
+    } catch (parseErr) {
+      res.status(400);
+      res.send({ err: parseErr.message });
+    }
+  });
 });
 
 app.listen(80, '0.0.0.0', () => {
