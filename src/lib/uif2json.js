@@ -1,14 +1,38 @@
 const types = require('./types');
 const eucKrDecoder = new TextDecoder('euc-kr');
 
+const PARSE_PROFILES = [
+  { name: 'modern', baseSounds: true, controlSounds: true },
+  { name: 'legacy-no-sounds', baseSounds: false, controlSounds: false },
+  { name: 'legacy-control-sounds', baseSounds: false, controlSounds: true }
+];
+
 module.exports = function (buffer, options) {
   let encoding = options && options.encoding === 'euc-kr' ? 'euc-kr' : 'ascii';
-  let buf = { buffer, offset: 0, encoding };
+  let errors = [];
 
-  let data = base(buf, undefined, 10);
+  for (let profile of PARSE_PROFILES) {
+    let buf = { buffer, offset: 0, encoding, profile };
+    try {
+      let data = base(buf, undefined, 10);
+      if (buf.offset !== buffer.length) {
+        throw new Error('unexpected trailing bytes: consumed ' + buf.offset + ' of ' + buffer.length + ' bytes');
+      }
 
-  return toJSON(data);
-}
+      let json = toJSON(data);
+      if (profile.name !== 'modern') {
+        json.uifFormat = profile.name;
+      }
+      return json;
+    } catch (err) {
+      errors.push(profile.name + ': ' + err.message);
+    }
+  }
+
+  throw new Error('Failed to parse UIF file (' + errors.join(' | ') + ')');
+};
+
+module.exports.PARSE_PROFILES = PARSE_PROFILES;
 
 function base(buf, type, depth) {
   if (!depth) throw new Error('depth limit is 10, might not valid uif file. offset: ' + buf.offset)
@@ -17,7 +41,14 @@ function base(buf, type, depth) {
   let childCount = readShort(buf);
   let format = readShort(buf);
   obj.type = type;
+  if (format !== 0) {
+    obj.format = format;
+  }
   let children = childCount > 0 ? [] : undefined;
+
+  if (childCount > 512) {
+    throw new Error('childCount too large (' + childCount + '), probably not valid uif file. offset: ' + buf.offset);
+  }
 
   if (format != 0 && format != 1 && format != 2) {
     throw new Error('unknown format? format:' + format + ' offset: ' + buf.offset);
@@ -42,8 +73,10 @@ function base(buf, type, depth) {
   obj.style = readInteger(buf);
   obj.reserved = readInteger(buf);
   obj.tooltip = readString(buf);
-  obj.sndOpen = readString(buf);
-  obj.sndClose = readString(buf);
+  if (buf.profile.baseSounds) {
+    obj.sndOpen = readString(buf);
+    obj.sndClose = readString(buf);
+  }
   if (format >= 2) {
     obj.extra = readShort(buf);
   }
@@ -65,8 +98,10 @@ function base(buf, type, depth) {
       obj.click_y = clickRect.top;
       obj.click_width = clickRect.right - clickRect.left;
       obj.click_height = clickRect.bottom - clickRect.top;
-      obj.sndOn = readString(buf);
-      obj.sndClick = readString(buf);
+      if (buf.profile.controlSounds) {
+        obj.sndOn = readString(buf);
+        obj.sndClick = readString(buf);
+      }
       break;
     }
     case types.STRING:
@@ -113,8 +148,10 @@ function base(buf, type, depth) {
       break;
     case types.EDIT:
       obj.type = 'edit';
-      obj.sndClick = readString(buf);
-      obj.sndTyping = readString(buf);
+      if (buf.profile.controlSounds) {
+        obj.sndClick = readString(buf);
+        obj.sndTyping = readString(buf);
+      }
       break;
     case types.FLASH:
       obj.type = 'flash';
@@ -124,7 +161,9 @@ function base(buf, type, depth) {
       break;
     case types.STATIC:
       obj.type = 'static';
-      obj.sndClick = readString(buf);
+      if (buf.profile.controlSounds) {
+        obj.sndClick = readString(buf);
+      }
       break;
     case types.UNK15:
       obj.type = 'unk15';
@@ -180,6 +219,9 @@ function readString(buf) {
   if (length <= 0) return '';
   if (length > 1024) throw new Error('string is longer than 1024 ' + length + ', probably not valid uif file. offset: ' + buf.offset);
   let offset = buf.offset;
+  if (offset + length > buf.buffer.length) {
+    throw new Error('unexpected EOF reading string of length ' + length + ' at offset ' + offset);
+  }
   buf.offset += length;
   let slice = buf.buffer.slice(offset, offset + length);
   if (buf.encoding === 'euc-kr') {
@@ -190,6 +232,9 @@ function readString(buf) {
 
 function readBuffer(buf, length) {
   let offset = buf.offset;
+  if (offset + length > buf.buffer.length) {
+    throw new Error('unexpected EOF reading buffer of length ' + length + ' at offset ' + offset);
+  }
   buf.offset += length;
   return buf.buffer.slice(offset, offset + length);
 }

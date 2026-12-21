@@ -1,104 +1,154 @@
+const iconv = require('iconv-lite');
 const types = require('./types');
 
-module.exports = function (json) {
-  return base(json, 0, true)
+function resolveProfile(uifFormat) {
+  if (uifFormat === 'legacy-no-sounds') {
+    return { baseSounds: false, controlSounds: false };
+  }
+  if (uifFormat === 'legacy-control-sounds') {
+    return { baseSounds: false, controlSounds: true };
+  }
+  return { baseSounds: true, controlSounds: true };
 }
 
-function base(data, depth, root) {
+function toNumber(val) {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function toInt(val) {
+  return toNumber(val) | 0;
+}
+
+module.exports = function (json, options) {
+  const profile = resolveProfile(json && json.uifFormat);
+  const encoding = options && options.encoding === 'euc-kr' ? 'euc-kr' : 'ascii';
+  return base(json, 0, true, profile, encoding);
+};
+
+function base(data, depth, root, profile, encoding) {
   if (!data) throw new Error('invalid uif.json. depth: ' + depth);
   if (depth > 10) throw new Error('depth limit is 10, might not valid uif.json file. depth: ' + depth);
 
   let type = resolveType(data.type);
-  let name = buildString(data.name || '');
+  let name = buildString(data.name || '', encoding);
   let childCount = data.children ? data.children.length : 0;
-  let tailCount = data.tail ? data.tail.length : 0;
-  if (childCount > 256) throw new Error('max child count is 256, probably not valid uif.json file. depth: ' + depth);
-  if (tailCount > 16) throw new Error('max tail count is 16, probably not valid uif.json file. depth: ' + depth);
+  if (childCount > 512) throw new Error('max child count is 512, probably not valid uif.json file. depth: ' + depth);
 
-  let manifest = buildInteger(childCount + (tailCount << 16));
+  let format = data.format != null
+    ? toInt(data.format)
+    : (data.extra != null ? 2 : (data.lineSpacing != null ? 1 : 0));
+  if (format < 0 || format > 2) {
+    throw new Error('invalid uif.json. unsupported format: ' + format + ', depth: ' + depth);
+  }
+
+  let manifest = buildInteger((childCount & 0xffff) + ((format & 0xffff) << 16));
   let children = [];
 
   for (let i = 0; i < childCount; i++) {
-    children.unshift(base(data.children[i], depth + 1, false));
+    children.unshift(base(data.children[i], depth + 1, false, profile, encoding));
   }
 
-  let id = buildString(data.id || '');
-  let position = buildRect({ left: (data.x || 0), top: (data.y || 0), right: (data.width || 0) + (data.x || 0), bottom: (data.height || 0) + (data.y || 0) });
-  let movement = buildRect({ left: (data.mov_x || 0), top: (data.mov_y || 0), right: (data.mov_width || 0) + (data.mov_x || 0), bottom: (data.mov_height || 0) + (data.mov_y || 0) });
-  let style = buildInteger(data.style | 0);
-  let reserved = buildInteger(data.reserved | 0);
-  let tooltip = buildString(data.tooltip || '');
-  let sndOpen = buildString(data.sndOpen || '');
-  let sndClose = buildString(data.sndClose || '');
-  let tail = buildBuffer(data.tail || []);
+  let id = buildString(data.id || '', encoding);
+  let x = toInt(data.x);
+  let y = toInt(data.y);
+  let width = toInt(data.width);
+  let height = toInt(data.height);
+  let position = buildRect({ left: x, top: y, right: x + width, bottom: y + height });
+
+  let movX = toInt(data.mov_x);
+  let movY = toInt(data.mov_y);
+  let movWidth = toInt(data.mov_width);
+  let movHeight = toInt(data.mov_height);
+  let movement = buildRect({ left: movX, top: movY, right: movX + movWidth, bottom: movY + movHeight });
+
+  let style = buildInteger(toInt(data.style));
+  let reserved = buildInteger(toInt(data.reserved));
+  let tooltip = buildString(data.tooltip || '', encoding);
+  let sndOpen = profile.baseSounds ? buildString(data.sndOpen || '', encoding) : Buffer.alloc(0);
+  let sndClose = profile.baseSounds ? buildString(data.sndClose || '', encoding) : Buffer.alloc(0);
+  let extraShort = format >= 2 ? buildShort(toInt(data.extra)) : Buffer.alloc(0);
 
   let extra = Buffer.alloc(0);
 
   switch (type) {
     case types.IMAGE:
       extra = Buffer.concat([
-        buildString(data.texture || ''),
+        buildString(data.texture || '', encoding),
         buildFloatRect(data.crop),
-        buildFloat(data.animFrame || 0),
+        buildFloat(toNumber(data.animFrame)),
       ]);
       break;
-    case types.BUTTON:
+    case types.BUTTON: {
+      let clickX = toInt(data.click_x);
+      let clickY = toInt(data.click_y);
+      let clickWidth = toInt(data.click_width);
+      let clickHeight = toInt(data.click_height);
       extra = Buffer.concat([
-        buildRect({ left: (data.click_x || 0), top: (data.click_y || 0), right: (data.click_width || 0) + (data.click_x || 0), bottom: (data.click_height || 0) + (data.click_y || 0) }),
-        buildString(data.sndOn || ''),
-        buildString(data.sndClick || '')
+        buildRect({ left: clickX, top: clickY, right: clickX + clickWidth, bottom: clickY + clickHeight }),
+        profile.controlSounds ? buildString(data.sndOn || '', encoding) : Buffer.alloc(0),
+        profile.controlSounds ? buildString(data.sndClick || '', encoding) : Buffer.alloc(0)
       ]);
       break;
-    case types.STRING:
+    }
+    case types.STRING: {
+      let color = Array.isArray(data.color) ? data.color : [255, 255, 255, 255];
+      let lineSpacingBuf = format >= 1
+        ? buildInteger(toInt(data.lineSpacing != null ? data.lineSpacing : data.unk))
+        : Buffer.alloc(0);
       if (data.font) {
         extra = Buffer.concat([
-          buildString(data.font || ''),
-          buildInteger(data.fontSize || 0),
-          buildInteger(data.fontFlags || 0),
-          buildBuffer([data.color[2], data.color[1], data.color[0], data.color[3]]),
-          buildString(data.text || ''),
-          buildInteger(data.unk || 0)
+          buildString(data.font || '', encoding),
+          buildInteger(toInt(data.fontSize)),
+          buildInteger(toInt(data.fontFlags)),
+          buildBuffer([color[2] | 0, color[1] | 0, color[0] | 0, color[3] | 0]),
+          buildString(data.text || '', encoding),
+          lineSpacingBuf
         ]);
       } else {
         extra = Buffer.concat([
-          buildString(''),
-          buildBuffer([data.color[2], data.color[1], data.color[0], data.color[3]]),
-          buildString(obj.text || ''),
-          buildInteger(data.unk || 0)
+          buildString('', encoding),
+          buildBuffer([color[2] | 0, color[1] | 0, color[0] | 0, color[3] | 0]),
+          buildString(data.text || '', encoding),
+          lineSpacingBuf
         ]);
       }
       break;
+    }
     case types.AREA:
-      extra = buildInteger(data.areaType || 0)
+      extra = buildInteger(toInt(data.areaType));
       break;
     case types.LIST:
       if (data.font) {
+        let color = Array.isArray(data.color) ? data.color : [255, 255, 255, 255];
         extra = Buffer.concat([
-          buildString(data.font || ''),
-          buildInteger(data.fontSize || 0),
-          buildBuffer([data.color[2], data.color[1], data.color[0], data.color[3]]),
-          buildInteger(data.fontBold || 0),
-          buildString(data.fontItalic || ''),
+          buildString(data.font || '', encoding),
+          buildInteger(toInt(data.fontSize)),
+          buildBuffer([color[2] | 0, color[1] | 0, color[0] | 0, color[3] | 0]),
+          buildInteger(toInt(data.fontBold)),
+          buildString(data.fontItalic || '', encoding),
         ]);
       } else {
-        extra = buildString('')
+        extra = buildString('', encoding);
       }
       break;
     case types.EDIT:
-      extra = Buffer.concat([
-        buildString(data.sndClick || ''),
-        buildString(data.sndTyping || '')
-      ]);
+      extra = profile.controlSounds
+        ? Buffer.concat([
+          buildString(data.sndClick || '', encoding),
+          buildString(data.sndTyping || '', encoding)
+        ])
+        : Buffer.alloc(0);
       break;
     case types.FLASH:
       extra = Buffer.concat([
-        buildInteger(data.unk || 0),
-        buildString(data.file || ''),
+        buildInteger(toInt(data.unk)),
+        buildString(data.file || '', encoding),
         buildFloatRect(data.crop)
       ]);
       break;
     case types.STATIC:
-      extra = buildString(data.sndClick || '')
+      extra = profile.controlSounds ? buildString(data.sndClick || '', encoding) : Buffer.alloc(0);
       break;
   }
 
@@ -115,7 +165,7 @@ function base(data, depth, root) {
     tooltip,
     sndOpen,
     sndClose,
-    tail,
+    extraShort,
     extra
   ]);
 }
@@ -143,16 +193,21 @@ function resolveType(type) {
 
 function buildInteger(val) {
   let buf = Buffer.allocUnsafe(4);
-  buf.writeInt32LE(val);
+  buf.writeInt32LE(val | 0);
+  return buf;
+}
+
+function buildShort(val) {
+  let buf = Buffer.allocUnsafe(2);
+  buf.writeUInt16LE(val & 0xffff);
   return buf;
 }
 
 function buildFloat(val) {
   let buf = Buffer.allocUnsafe(4);
-  buf.writeFloatLE(val);
+  buf.writeFloatLE(toNumber(val));
   return buf;
 }
-
 
 function buildRect(rect) {
   if (!rect) throw new Error('invalid uif.json. rect expected but found null');
@@ -171,18 +226,23 @@ function buildFloatRect(rect) {
   if (!rect) throw new Error('invalid uif.json. floatRect expected but found null');
   let buf = Buffer.allocUnsafe(16);
 
-  buf.writeFloatLE(rect.left, 0);
-  buf.writeFloatLE(rect.top, 4);
-  buf.writeFloatLE(rect.right, 8);
-  buf.writeFloatLE(rect.bottom, 12);
+  buf.writeFloatLE(toNumber(rect.left), 0);
+  buf.writeFloatLE(toNumber(rect.top), 4);
+  buf.writeFloatLE(toNumber(rect.right), 8);
+  buf.writeFloatLE(toNumber(rect.bottom), 12);
 
   return buf;
 }
 
 function buildString(str, encoding) {
-  let length = str.length;
-  if (length > 1024) throw new Error('invalid uif.json. string is longer than 1024 (' + length + '), probably not valid uif file.');
-  return Buffer.concat([buildInteger(length), Buffer.from(str, encoding || 'ascii')]);
+  let text = str == null ? '' : String(str);
+  let encoded = encoding === 'euc-kr'
+    ? iconv.encode(text, 'cp949')
+    : Buffer.from(text, 'ascii');
+  if (encoded.length > 1024) {
+    throw new Error('invalid uif.json. string is longer than 1024 (' + encoded.length + '), probably not valid uif file.');
+  }
+  return Buffer.concat([buildInteger(encoded.length), encoded]);
 }
 
 function buildBuffer(array) {

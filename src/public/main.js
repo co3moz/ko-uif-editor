@@ -382,7 +382,7 @@ $(".discard-cancel").on("click", function () {
 $("li.save").on("click", function () {
   let json = JSON.stringify(getJSON(window.data));
 
-  fetch("/json2uif", {
+  fetch("/json2uif?encoding=" + encodeURIComponent(getParseEncoding()), {
     method: "POST",
     body: json,
     headers: {
@@ -391,7 +391,13 @@ $("li.save").on("click", function () {
   })
     .then(async (response) => {
       if (!response.ok) {
-        throw data;
+        let errBody;
+        try {
+          errBody = await response.json();
+        } catch (e) {
+          errBody = { err: "Save failed (" + response.status + ")" };
+        }
+        throw errBody;
       }
 
       download(await response.blob(), String(selectedFile).split(/[\\/]/).pop());
@@ -690,6 +696,9 @@ function treeClick(item) {
           data.b,
           (data.a * 255) >> 0,
         ]);
+      } else if (type == "number") {
+        let num = Number(this.value);
+        accessAndSet(picked.uif, key, isNaN(num) ? 0 : num);
       } else {
         accessAndSet(picked.uif, key, this.value);
       }

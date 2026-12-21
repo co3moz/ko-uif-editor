@@ -77,10 +77,11 @@ function createApp(options) {
         throw new Error('no json');
       }
 
+      let encoding = req.query.encoding === 'euc-kr' ? 'euc-kr' : 'ascii';
       let begin = process.hrtime();
-      let data = json2uif(req.body);
+      let data = json2uif(req.body, { encoding });
       let time = process.hrtime(begin).reduce((n, x, i) => i == 0 ? x * 1000 : n + x / 1e6, 0);
-      console.log('json2uif request. took: %sms size: %s', time, data.length);
+      console.log('json2uif request (%s). took: %sms size: %s', encoding, time, data.length);
       res.send(data);
     } catch (err) {
       res.status(400);
