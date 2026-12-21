@@ -327,12 +327,16 @@
   top: 0;
   left: 0;
   transform-origin: 0 0;
-  will-change: transform;
-  image-rendering: pixelated;
 }
 
 #view {
   position: relative;
+}
+
+[uif_type="string"] {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: geometricPrecision;
 }
 
 .view-zoom-controls {

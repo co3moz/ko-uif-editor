@@ -1094,12 +1094,7 @@ async function fillWithImageTexture(div, image, silent) {
       div.style.backgroundImage = 'url("' + resourceBlob[image.texture] + '")';
     } else {
       div.style.backgroundImage =
-        'url("/resource/' +
-        image.texture
-          .replace(/\\/g, "/")
-          .replace(/^\/+/, "")
-          .replace(/\.[^.]+$/, ".png") +
-        '")';
+        'url("' + buildTextureResourceUrl(image.texture) + '")';
     }
 
     div.style.backgroundSize =
@@ -1108,12 +1103,20 @@ async function fillWithImageTexture(div, image, silent) {
       "-" + image.crop.left * imgData.image.width * rw + "px";
     div.style.backgroundPositionY =
       "-" + image.crop.top * imgData.image.height * rh + "px";
-    div.style.imageRendering = "pixelated";
+    div.style.imageRendering = isHdEnabled() ? "auto" : "pixelated";
   }
 
   // if (image.children) {
   //   debugger;
   // }
+}
+
+function buildTextureResourceUrl(texturePath) {
+  let clean = texturePath
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .replace(/\.[^.]+$/, ".png");
+  return "/resource/" + clean + (isHdEnabled() ? "?hd=1" : "");
 }
 
 let _imageCache = {};
@@ -1136,27 +1139,24 @@ function getImage(img) {
   }
 
   const isBuiltIn = img === "/noimage.png";
-  if (!isBuiltIn) {
-    img = img.replace(/\\/g, "/").replace(/^\/+/, "");
-    img = img.replace(/\.[^.]+$/, ".png");
-  }
+  const url = isBuiltIn ? img : buildTextureResourceUrl(img);
 
-  if (_imageCache[img]) {
-    return _imageCache[img];
+  if (_imageCache[url]) {
+    return _imageCache[url];
   }
 
   return new Promise((resolve) => {
     let imgDom = document.createElement("img");
-    imgDom.src = isBuiltIn ? img : "/resource/" + img;
+    imgDom.src = url;
     imgDom.onload = function () {
-      _imageCache[img] = { image: imgDom };
+      _imageCache[url] = { image: imgDom };
       resolve({ image: imgDom });
     };
 
     imgDom.onerror = async function () {
       Metro.toast.create("Missing texture: " + img, null, 5000, "warning");
       let noimage = await getImage("/noimage.png");
-      _imageCache[img] = { noimage: true, blank: false, image: noimage.image };
+      _imageCache[url] = { noimage: true, blank: false, image: noimage.image };
       resolve({ noimage: true, blank: false, image: noimage });
     };
   });
@@ -1327,6 +1327,21 @@ const $uifFilter = $("#uif-filter");
 const $uifCounter = $("#uif-counter");
 const $uifStatus = $("#uif-status");
 const $uifEucKr = $("#uif-euckr");
+const $uifHdWrap = $("#uif-hd-wrap");
+const $uifHd = $("#uif-hd");
+let hdAvailable = false;
+
+function isHdEnabled() {
+  return hdAvailable && $uifHd.is(":checked");
+}
+
+$uifHd.on("change", async function () {
+  localStorage.setItem("uif_hd", this.checked ? "true" : "false");
+  this.blur();
+  if (window.data) {
+    await UpdateAll(window.data);
+  }
+});
 
 if (localStorage.getItem("uif_euckr") === "true") {
   $uifEucKr.prop("checked", true);
@@ -1632,7 +1647,17 @@ document.addEventListener("keydown", function (e) {
     const res = await fetch("/uif-list");
     if (!res.ok) return;
     const body = await res.json();
-    if (!body || !body.available) {
+    if (!body) return;
+
+    if (body.hdAvailable) {
+      hdAvailable = true;
+      if (localStorage.getItem("uif_hd") === "true") {
+        $uifHd.prop("checked", true);
+      }
+      $uifHdWrap.css("display", "inline-flex");
+    }
+
+    if (!body.available) {
       return;
     }
     uifBrowserEnabled = true;
@@ -1667,9 +1692,17 @@ function clampScale(val) {
   return Math.min(VIEW_SCALE_MAX, Math.max(VIEW_SCALE_MIN, Math.round(num * 100) / 100));
 }
 
+const supportsCssZoom =
+  typeof CSS !== "undefined" && CSS.supports && CSS.supports("zoom", "2");
+
 function applyViewTransform() {
   if (!viewStageEl) return;
-  viewStageEl.style.transform = `translate(${viewPanX}px, ${viewPanY}px) scale(${viewScale})`;
+  if (supportsCssZoom && view) {
+    viewStageEl.style.transform = `translate(${viewPanX}px, ${viewPanY}px)`;
+    view.style.zoom = String(viewScale);
+  } else {
+    viewStageEl.style.transform = `translate(${viewPanX}px, ${viewPanY}px) scale(${viewScale})`;
+  }
   if (viewScaleInput && document.activeElement !== viewScaleInput) {
     viewScaleInput.value = String(viewScale);
   }

@@ -85,8 +85,10 @@ async function resolveFileCaseInsensitive(rootDir, segments) {
   return null;
 }
 
-function createResourceMiddleware(resourceDir) {
+function createResourceMiddleware(resourceDir, options) {
+  const opts = options || {};
   const resolvedRoot = path.resolve(resourceDir);
+  const resolvedHdRoot = opts.hdDir ? path.resolve(opts.hdDir) : null;
   const pngCache = new Map();
   const inFlight = new Map();
   let cacheBytes = 0;
@@ -145,6 +147,24 @@ function createResourceMiddleware(resourceDir) {
     }
   }
 
+  async function resolveResourceInDir(rootDir, segments) {
+    const exact = await resolveFileCaseInsensitive(rootDir, segments);
+    if (exact) {
+      return { kind: 'file', fullPath: exact.fullPath, stat: exact.stat };
+    }
+
+    const last = segments[segments.length - 1];
+    if (/\.png$/i.test(last)) {
+      const dxtSegments = segments.slice(0, -1).concat(last.replace(/\.png$/i, '.dxt'));
+      const dxtMatch = await resolveFileCaseInsensitive(rootDir, dxtSegments);
+      if (dxtMatch) {
+        return { kind: 'dxt', fullPath: dxtMatch.fullPath, stat: dxtMatch.stat };
+      }
+    }
+
+    return null;
+  }
+
   return async function resourceMiddleware(req, res, next) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       return next();
@@ -155,33 +175,48 @@ function createResourceMiddleware(resourceDir) {
       return next();
     }
 
-    try {
-      const exact = await resolveFileCaseInsensitive(resolvedRoot, segments);
-      if (exact) {
-        return res.sendFile(exact.fullPath, { maxAge: '1h' });
-      }
+    const wantHd = !!(
+      resolvedHdRoot &&
+      (req.query.hd === '1' || req.query.hd === 'true')
+    );
 
-      const last = segments[segments.length - 1];
-      if (/\.png$/i.test(last)) {
-        const dxtSegments = segments.slice(0, -1).concat(last.replace(/\.png$/i, '.dxt'));
-        const dxtMatch = await resolveFileCaseInsensitive(resolvedRoot, dxtSegments);
-        if (dxtMatch) {
-          const pngBuf = await convertDxtToPngBuffer(dxtMatch.fullPath, dxtMatch.stat);
-          res.setHeader('Content-Type', 'image/png');
-          res.setHeader('Cache-Control', 'public, max-age=3600');
-          if (req.method === 'HEAD') {
-            res.setHeader('Content-Length', pngBuf.length);
-            return res.status(200).end();
-          }
-          return res.send(pngBuf);
+    try {
+      let resolved = null;
+      let source = 'original';
+
+      if (wantHd) {
+        resolved = await resolveResourceInDir(resolvedHdRoot, segments);
+        if (resolved) {
+          source = 'hd';
         }
       }
+
+      if (!resolved) {
+        resolved = await resolveResourceInDir(resolvedRoot, segments);
+      }
+
+      if (!resolved) {
+        return next();
+      }
+
+      res.setHeader('X-Texture-Source', source);
+
+      if (resolved.kind === 'file') {
+        return res.sendFile(resolved.fullPath, { maxAge: '1h' });
+      }
+
+      const pngBuf = await convertDxtToPngBuffer(resolved.fullPath, resolved.stat);
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      if (req.method === 'HEAD') {
+        res.setHeader('Content-Length', pngBuf.length);
+        return res.status(200).end();
+      }
+      return res.send(pngBuf);
     } catch (err) {
       console.error('resource serve error (%s): %s', req.path, err.message);
       return res.status(500).send({ err: err.message });
     }
-
-    return next();
   };
 }
 

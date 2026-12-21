@@ -18,6 +18,7 @@ function createApp(options) {
   const resourceDir = path.resolve(
     opts.resourceDir || path.resolve(__dirname, '../resource')
   );
+  const hdDir = opts.hdDir ? path.resolve(opts.hdDir) : null;
   const uifGlob = opts.uifGlob || '**/*.uif';
   const readonly = !!opts.readonly;
 
@@ -26,7 +27,7 @@ function createApp(options) {
   app.set('etag', false);
 
   app.use(express.static(path.resolve(__dirname, './public'), { etag: false }));
-  app.use('/resource', createResourceMiddleware(resourceDir));
+  app.use('/resource', createResourceMiddleware(resourceDir, { hdDir }));
 
   const uifUpload = multer({
     storage: multer.memoryStorage(),
@@ -97,11 +98,13 @@ function createApp(options) {
       res.send({
         available: files.length > 0,
         readonly,
+        hdAvailable: !!hdDir,
         files
       });
     } catch (err) {
       res.status(500).send({
         available: false,
+        hdAvailable: !!hdDir,
         err: err.message
       });
     }

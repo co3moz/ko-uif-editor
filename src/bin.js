@@ -16,6 +16,7 @@ Usage:
 
 Options:
   -d, --dir <path>      Knight Online client directory (default: current directory)
+  --hd <path>           Optional HD textures directory (searched first when HD flag is enabled)
   -p, --port <port>     Port to listen on (default: $PORT or 3000)
   -H, --host <host>     Host to bind (default: 0.0.0.0)
   -g, --glob <pattern>  Glob pattern for UIF files (default: **/*.uif)
@@ -25,6 +26,7 @@ Options:
 Examples:
   npx ${pkg.name}
   npx ${pkg.name} "C:\\NTTGame\\KnightOnlineEn" -p 8080
+  npx ${pkg.name} --hd "C:\\projects\\knight\\ko-rust\\clients\\output_dxt"
   npx ${pkg.name} --glob "{ui,ui_us}/**/*.uif"
 `.trim());
 }
@@ -32,6 +34,7 @@ Examples:
 function parseArgs(argv) {
   const opts = {
     dir: process.cwd(),
+    hd: process.env.HD_DIR ? path.resolve(process.env.HD_DIR) : null,
     port: Number(process.env.PORT) || 3000,
     host: process.env.HOST || '0.0.0.0',
     glob: '**/*.uif',
@@ -52,6 +55,10 @@ function parseArgs(argv) {
       const val = argv[++i];
       if (!val) throw new Error('Missing value for ' + arg);
       opts.dir = path.resolve(val);
+    } else if (arg === '--hd') {
+      const val = argv[++i];
+      if (!val) throw new Error('Missing value for ' + arg);
+      opts.hd = path.resolve(val);
     } else if (arg === '-p' || arg === '--port') {
       const val = argv[++i];
       const port = Number(val);
@@ -113,9 +120,24 @@ async function main() {
     process.exit(1);
   }
 
+  if (opts.hd) {
+    let hdStat;
+    try {
+      hdStat = await fs.promises.stat(opts.hd);
+    } catch (err) {
+      console.error('Error: HD directory does not exist:', opts.hd);
+      process.exit(1);
+    }
+    if (!hdStat.isDirectory()) {
+      console.error('Error: HD path is not a directory:', opts.hd);
+      process.exit(1);
+    }
+  }
+
   const files = await scanUifFiles(opts.dir, opts.glob);
   const app = createApp({
     resourceDir: opts.dir,
+    hdDir: opts.hd,
     uifGlob: opts.glob,
     readonly: true
   });
@@ -125,6 +147,9 @@ async function main() {
     console.log(`${pkg.name} v${pkg.version} (readonly mode)`);
     console.log(`URL:       http://${displayHost}:${opts.port}`);
     console.log(`Directory: ${opts.dir}`);
+    if (opts.hd) {
+      console.log(`HD dir:    ${opts.hd}`);
+    }
     console.log(`UIF glob:  ${opts.glob} (${files.length} files found)`);
     console.log('Textures:  on-the-fly DXT -> PNG (no files written to client directory)');
   });
