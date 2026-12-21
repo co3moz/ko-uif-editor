@@ -521,10 +521,64 @@ async function render(data, file, options) {
   }
 }
 
+function findButtonContext(uif) {
+  if (!uif) return null;
+  if (uif.type == "button") {
+    return { button: uif, stateImage: null };
+  }
+  let cur = uif;
+  while (cur && cur.father) {
+    if (cur.father.type == "button") {
+      return {
+        button: cur.father,
+        stateImage: cur.type == "image" ? cur : null,
+      };
+    }
+    cur = cur.father;
+  }
+  return null;
+}
+
+function getButtonStateKey(imgObj) {
+  if (!imgObj) return "normal";
+  if (imgObj.reserved == 1) return "down";
+  if (imgObj.reserved == 2) return "hover";
+  if (imgObj.reserved == 3) return "disable";
+  return "normal";
+}
+
+function resolveButtonStateImage(btnObj, stateKey) {
+  let { normal, down, up, disable } = getButtonStateImages(btnObj);
+  if (stateKey == "down") return down;
+  if (stateKey == "hover") return up;
+  if (stateKey == "disable") return disable;
+  return normal;
+}
+
+function setButtonLockedState(btnObj, stateKey) {
+  if (!btnObj || !btnObj.div) return;
+  btnObj.div._lockedState = stateKey || null;
+  if (stateKey) {
+    showButtonState(btnObj, resolveButtonStateImage(btnObj, stateKey));
+  } else {
+    showButtonState(btnObj, getButtonStateImages(btnObj).normal);
+  }
+}
+
 function treeClick(item) {
   picked = item.children(".caption")[0];
   if (!picked || !picked.uif) {
     return;
+  }
+
+  let btnCtx = findButtonContext(picked.uif);
+  if (btnCtx && btnCtx.stateImage && btnCtx.button.div) {
+    let key = getButtonStateKey(btnCtx.stateImage);
+    if (key !== "normal" || btnCtx.button.div._lockedState) {
+      setButtonLockedState(btnCtx.button, key);
+    } else {
+      showButtonState(btnCtx.button, btnCtx.stateImage);
+    }
   }
 
   $("[uif]").removeClass("picked");
@@ -544,6 +598,43 @@ function treeClick(item) {
 
   let uif = picked.uif;
   let rows = [];
+
+  if (uif.type == "button") {
+    let stateImgs = getButtonStateImages(uif);
+    if (stateImgs.images.length) {
+      let locked = (uif.div && uif.div._lockedState) || "auto";
+      let stateDefs = [
+        { key: "auto", label: "Auto", exists: true, title: "Interactive hover/click preview" },
+        { key: "normal", label: "Normal", exists: !!stateImgs.normal },
+        { key: "hover", label: "Hover", exists: !!stateImgs.up },
+        { key: "down", label: "Down", exists: !!stateImgs.down },
+        { key: "disable", label: "Disable", exists: !!stateImgs.disable },
+      ];
+      let stateBtns = stateDefs
+        .map((s) => {
+          let cls = locked === s.key ? "primary" : "secondary";
+          let disabledAttr = s.exists ? "" : " disabled";
+          let titleAttr = s.title
+            ? ` title="${s.title}"`
+            : s.exists
+            ? ` title="Preview ${s.label} state"`
+            : ` title="${s.label} state not defined"`;
+          return `<button type="button" class="button small ${cls} btn-state-btn" data-state="${s.key}"${disabledAttr}${titleAttr}>${s.label}</button>`;
+        })
+        .join("");
+
+      rows.push(`<div class="frame active frame-states">
+      <div class="heading">states</div>
+      <div class="content">
+        <div class="p-2">
+          <div class="btn-state-group">
+            ${stateBtns}
+          </div>
+        </div>
+      </div>
+    </div>`);
+    }
+  }
 
   let cat = [
     {
@@ -683,6 +774,19 @@ function treeClick(item) {
       ""
     )}</div>`
   );
+  if (uif.type == "button") {
+    $(".controls")
+      .find(".btn-state-btn")
+      .on("click", function () {
+        let state = this.getAttribute("data-state");
+        setButtonLockedState(uif, state === "auto" ? null : state);
+        $(".controls")
+          .find(".btn-state-btn")
+          .removeClass("primary")
+          .addClass("secondary");
+        $(this).removeClass("secondary").addClass("primary");
+      });
+  }
   $(".controls")
     .find("input")
     .on("change", function (e) {
@@ -871,6 +975,62 @@ function getJSON(obj) {
   return item;
 }
 
+function getButtonStateImages(btnObj) {
+  let images = (btnObj.children || []).filter((x) => x.type == "image");
+  let normal = images.find((x) => x.reserved == 0 || x.reserved == undefined);
+  let down = images.find((x) => x.reserved == 1);
+  let up = images.find((x) => x.reserved == 2);
+  let disable = images.find((x) => x.reserved == 3);
+  return { images, normal, down, up, disable };
+}
+
+function showButtonState(btnObj, targetImage) {
+  if (!btnObj || !btnObj.div) return;
+  let { images, normal } = getButtonStateImages(btnObj);
+  if (!images.length) return;
+  let active = targetImage || normal || images[0];
+  btnObj.div._activeStateImage = active;
+  for (let img of images) {
+    if (img.div) {
+      img.div.style.display = img === active ? "" : "none";
+    }
+  }
+}
+
+function setupButtonStates(btnObj) {
+  let div = btnObj.div;
+  if (!div) return;
+  let { images, normal, down, up, disable } = getButtonStateImages(btnObj);
+  if (!images.length) return;
+
+  let initial;
+  if (div._lockedState) {
+    initial = resolveButtonStateImage(btnObj, div._lockedState) || normal || images[0];
+  } else if (div._activeStateImage && images.includes(div._activeStateImage)) {
+    initial = div._activeStateImage;
+  } else {
+    initial = normal || images[0];
+  }
+  showButtonState(btnObj, initial);
+
+  div.onmouseenter = () => {
+    if (div._lockedState) return;
+    showButtonState(btnObj, up || normal);
+  };
+  div.onmouseleave = () => {
+    if (div._lockedState) return;
+    showButtonState(btnObj, normal);
+  };
+  div.onmousedown = (e) => {
+    if (div._lockedState) return;
+    showButtonState(btnObj, e.shiftKey ? disable || normal : down || normal);
+  };
+  div.onmouseup = () => {
+    if (div._lockedState) return;
+    showButtonState(btnObj, up || normal);
+  };
+}
+
 async function UpdateView(obj, silent) {
   let div = obj.div;
 
@@ -880,17 +1040,17 @@ async function UpdateView(obj, silent) {
   div.title = obj.type + (obj.id ? " (" + obj.id + ")" : "");
   // div.setAttribute('data-cls-hint', 'bg-cyan fg-white drop-shadow');
 
-  div.style.width = obj.width + "px";
-  div.style.height = obj.height + "px";
-
-  let absolute = absoluteCalculate(obj);
-  div.style.left = absolute.x + "px";
-  div.style.top = absolute.y + "px";
+  div.style.width = castToNumber(obj.width) + "px";
+  div.style.height = castToNumber(obj.height) + "px";
 
   if (obj.father) {
     div.style.position = "absolute";
-    div.style.left = obj.father.left - obj.left + "px";
-    div.style.top = obj.father.top - obj.top + "px";
+    div.style.left = castToNumber(obj.x) - castToNumber(obj.father.x) + "px";
+    div.style.top = castToNumber(obj.y) - castToNumber(obj.father.y) + "px";
+  } else {
+    div.style.position = "relative";
+    div.style.left = "0px";
+    div.style.top = "0px";
   }
 
   div.setAttribute("uif", "");
@@ -905,11 +1065,12 @@ async function UpdateView(obj, silent) {
   }
 
   if (obj.type == "string") {
-    div.style.color = `rgba(${obj.color[0]}, ${obj.color[1]}, ${
-      obj.color[2]
-    }, ${obj.color[3] / 255})`;
-    div.style.fontFamily = obj.font;
-    div.style.fontSize = obj.fontSize + "px";
+    let color = obj.color || [255, 255, 255, 255];
+    div.style.color = `rgba(${color[0]}, ${color[1]}, ${color[2]}, ${
+      color[3] / 255
+    })`;
+    div.style.fontFamily = obj.font || "";
+    div.style.fontSize = (obj.fontSize || 10) + "px";
     div.style.display = "table";
 
     let line = obj.style & 0x00100000 ? "single" : "multiple";
@@ -930,31 +1091,21 @@ async function UpdateView(obj, silent) {
         ? "middle"
         : undefined;
 
-    div.style.textAlign = horizontal_align;
+    div.style.textAlign = horizontal_align || "";
 
-    div.innerHTML = "";
-    let textDiv = document.createElement("div");
-    textDiv.innerText = obj.text || "";
-    textDiv.style.display = "table-cell";
-    textDiv.style.verticalAlign = vertical_align;
-    textDiv.style.wordBreak = "break-word";
-    div.appendChild(textDiv);
+    if (!div._textDiv) {
+      let textDiv = document.createElement("div");
+      textDiv.style.display = "table-cell";
+      textDiv.style.wordBreak = "break-word";
+      div._textDiv = textDiv;
+      div.insertBefore(textDiv, div.firstChild);
+    }
+    div._textDiv.innerText = obj.text || "";
+    div._textDiv.style.verticalAlign = vertical_align || "";
   }
 
   if (obj.type == "button") {
-    let images = obj.children.filter((x) => x.type == "image");
-    let normal = images.find((x) => x.reserved == 0 || x.reserved == undefined);
-    let down = images.find((x) => x.reserved == 1);
-    let up = images.find((x) => x.reserved == 2);
-    let disable = images.find((x) => x.reserved == 3);
-
-    await fillWithImageTexture(div, normal, silent);
-
-    div.onmouseenter = () => fillWithImageTexture(div, up, true);
-    div.onmouseleave = () => fillWithImageTexture(div, normal, true);
-    div.onmousedown = (e) =>
-      fillWithImageTexture(div, e.shiftKey ? disable : down, true);
-    div.onmouseup = () => fillWithImageTexture(div, up, true);
+    setupButtonStates(obj);
   }
 }
 
@@ -966,17 +1117,6 @@ async function UpdateAll(obj) {
   if (obj.children) {
     for (let child of obj.children) {
       await UpdateAll(child);
-    }
-  }
-}
-
-function IncChild(obj) {
-  if (obj.children) {
-    let children = obj.children;
-
-    for (let child of children) {
-      window.loaded++;
-      IncChild(child);
     }
   }
 }
@@ -996,14 +1136,7 @@ async function BuildView(obj, token, silent) {
   if (token != null && token !== renderToken) return null;
 
   if (obj.children) {
-    let children = obj.children;
-
-    if (obj.type == "button") {
-      children.filter((x) => x.type == "image").map((x) => IncChild(x));
-      children = children.filter((x) => x.type != "image");
-    }
-
-    for (let child of children) {
+    for (let child of obj.children) {
       if (token != null && token !== renderToken) return null;
       child.father = obj;
       let childDom = await BuildView(child, token, silent);
@@ -1011,6 +1144,10 @@ async function BuildView(obj, token, silent) {
         div.appendChild(childDom);
       }
     }
+  }
+
+  if (obj.type == "button") {
+    setupButtonStates(obj);
   }
 
   return div;
@@ -1077,13 +1214,17 @@ async function fillWithImageTexture(div, image, silent) {
   div.style.opacity = 1;
 
   if (imgData.noimage) {
-    div.style.backgroundImage = "url(noimage.png)";
+    if (imgData.blank && image.children && image.children.length) {
+      div.style.backgroundImage = "";
+    } else {
+      div.style.backgroundImage = "url(noimage.png)";
+      if (imgData.blank) {
+        div.style.opacity = 0.2;
+      }
+    }
     div.style.backgroundSize = undefined;
     div.style.backgroundPositionX = undefined;
     div.style.backgroundPositionY = undefined;
-    if (imgData.blank) {
-      div.style.opacity = 0.2;
-    }
   } else {
     let width = (image.crop.right - image.crop.left) * imgData.image.width;
     let height = (image.crop.bottom - image.crop.top) * imgData.image.height;

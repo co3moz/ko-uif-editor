@@ -144,6 +144,29 @@
   background-color: #00b87a;
 }
 
+.controls .frame:nth-child(5) .heading {
+  background-color: #6a00ff;
+}
+
+.controls .frame.frame-states .heading {
+  background-color: #008a8a;
+}
+
+.btn-state-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.btn-state-group .btn-state-btn {
+  flex: 1 1 auto;
+  min-width: 62px;
+  height: 28px;
+  line-height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
 .sp-replacer {
   background-color: #2b2b2b;
   color: #fff;
