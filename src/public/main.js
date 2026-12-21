@@ -514,6 +514,7 @@ async function render(data, file, options) {
 
   view.innerHTML = "";
   view.appendChild(div);
+  resetViewPan();
 
   if (!silent) {
     loading(100);
@@ -1642,4 +1643,193 @@ document.addEventListener("keydown", function (e) {
   } catch (err) {
     // Keep browser hidden if resource/uif is unavailable
   }
+})();
+
+/* ---------- view-wrap zoom (scale) & drag-to-pan ---------- */
+const VIEW_SCALE_MIN = 0.25;
+const VIEW_SCALE_MAX = 10;
+const VIEW_SCALE_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8, 10];
+const DEFAULT_PAN_X = 12;
+const DEFAULT_PAN_Y = 12;
+
+const viewWrapEl = document.getElementById("view-wrap");
+const viewStageEl = document.getElementById("view-stage");
+const viewZoomControlsEl = document.getElementById("view-zoom-controls");
+const viewScaleInput = document.getElementById("view-scale");
+
+let viewScale = 1;
+let viewPanX = DEFAULT_PAN_X;
+let viewPanY = DEFAULT_PAN_Y;
+
+function clampScale(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return 1;
+  return Math.min(VIEW_SCALE_MAX, Math.max(VIEW_SCALE_MIN, Math.round(num * 100) / 100));
+}
+
+function applyViewTransform() {
+  if (!viewStageEl) return;
+  viewStageEl.style.transform = `translate(${viewPanX}px, ${viewPanY}px) scale(${viewScale})`;
+  if (viewScaleInput && document.activeElement !== viewScaleInput) {
+    viewScaleInput.value = String(viewScale);
+  }
+}
+
+function setViewScale(nextScale, pivotClientX, pivotClientY) {
+  const clamped = clampScale(nextScale);
+  if (viewWrapEl && pivotClientX != null && pivotClientY != null) {
+    const rect = viewWrapEl.getBoundingClientRect();
+    const mouseX = pivotClientX - rect.left;
+    const mouseY = pivotClientY - rect.top;
+    const worldX = (mouseX - viewPanX) / viewScale;
+    const worldY = (mouseY - viewPanY) / viewScale;
+    viewPanX = mouseX - worldX * clamped;
+    viewPanY = mouseY - worldY * clamped;
+  }
+  viewScale = clamped;
+  localStorage.setItem("uif_view_scale", String(viewScale));
+  applyViewTransform();
+}
+
+function resetViewPan() {
+  viewPanX = DEFAULT_PAN_X;
+  viewPanY = DEFAULT_PAN_Y;
+  applyViewTransform();
+}
+
+function resetViewZoomAndPan() {
+  viewScale = 1;
+  viewPanX = DEFAULT_PAN_X;
+  viewPanY = DEFAULT_PAN_Y;
+  localStorage.setItem("uif_view_scale", "1");
+  applyViewTransform();
+  if (viewScaleInput) {
+    viewScaleInput.value = "1";
+  }
+}
+
+(function initViewZoomAndPan() {
+  if (!viewWrapEl || !viewStageEl) return;
+
+  const urlScale = new URLSearchParams(window.location.search).get("scale");
+  const savedScale = localStorage.getItem("uif_view_scale");
+  if (urlScale != null && urlScale !== "") {
+    viewScale = clampScale(urlScale);
+  } else if (savedScale != null && savedScale !== "") {
+    viewScale = clampScale(savedScale);
+  }
+  applyViewTransform();
+
+  let isDragging = false;
+  let didDrag = false;
+  let suppressNextClick = false;
+  let startX = 0;
+  let startY = 0;
+  let startPanX = 0;
+  let startPanY = 0;
+
+  viewWrapEl.addEventListener("mousedown", function (e) {
+    if (e.button !== 0 && e.button !== 1) return;
+    if (viewZoomControlsEl && viewZoomControlsEl.contains(e.target)) return;
+
+    if (e.button === 1) {
+      e.preventDefault();
+    }
+
+    isDragging = true;
+    didDrag = false;
+    startX = e.clientX;
+    startY = e.clientY;
+    startPanX = viewPanX;
+    startPanY = viewPanY;
+  });
+
+  window.addEventListener("mousemove", function (e) {
+    if (!isDragging) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+
+    if (!didDrag && Math.hypot(dx, dy) > 4) {
+      didDrag = true;
+      viewWrapEl.classList.add("dragging");
+    }
+
+    if (didDrag) {
+      viewPanX = startPanX + dx;
+      viewPanY = startPanY + dy;
+      applyViewTransform();
+    }
+  });
+
+  window.addEventListener("mouseup", function () {
+    if (!isDragging) return;
+    isDragging = false;
+    viewWrapEl.classList.remove("dragging");
+    if (didDrag) {
+      suppressNextClick = true;
+      setTimeout(() => {
+        suppressNextClick = false;
+      }, 0);
+    }
+  });
+
+  viewWrapEl.addEventListener(
+    "click",
+    function (e) {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    },
+    true
+  );
+
+  viewWrapEl.addEventListener("dragstart", function (e) {
+    e.preventDefault();
+  });
+
+  viewWrapEl.addEventListener(
+    "wheel",
+    function (e) {
+      if (viewZoomControlsEl && viewZoomControlsEl.contains(e.target)) return;
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      setViewScale(viewScale * factor, e.clientX, e.clientY);
+    },
+    { passive: false }
+  );
+
+  $(".zoom-in").on("click", function () {
+    const rect = viewWrapEl.getBoundingClientRect();
+    const next = VIEW_SCALE_STEPS.find((s) => s > viewScale + 0.001) || VIEW_SCALE_MAX;
+    setViewScale(next, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  });
+
+  $(".zoom-out").on("click", function () {
+    const rect = viewWrapEl.getBoundingClientRect();
+    let prev = VIEW_SCALE_MIN;
+    for (let i = VIEW_SCALE_STEPS.length - 1; i >= 0; i--) {
+      if (VIEW_SCALE_STEPS[i] < viewScale - 0.001) {
+        prev = VIEW_SCALE_STEPS[i];
+        break;
+      }
+    }
+    setViewScale(prev, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  });
+
+  $(".zoom-reset").on("click", function () {
+    resetViewZoomAndPan();
+  });
+
+  $(viewScaleInput).on("change input", function () {
+    const val = Number(this.value);
+    if (!Number.isFinite(val) || val < VIEW_SCALE_MIN) return;
+    const rect = viewWrapEl.getBoundingClientRect();
+    setViewScale(val, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  });
+
+  $(viewScaleInput).on("blur", function () {
+    this.value = String(viewScale);
+  });
 })();

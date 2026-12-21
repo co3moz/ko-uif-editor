@@ -151,7 +151,45 @@
               </span>
             </div>
             <div id="view-wrap">
-              <div id="view"></div>
+              <div id="view-stage">
+                <div id="view"></div>
+              </div>
+              <div id="view-zoom-controls" class="view-zoom-controls">
+                <button
+                  type="button"
+                  class="button small secondary zoom-out"
+                  title="Zoom out"
+                >
+                  −
+                </button>
+                <label class="zoom-scale-label" title="Viewport scale (mouse wheel to zoom, drag to pan)">
+                  <span>Scale</span>
+                  <input
+                    id="view-scale"
+                    class="view-scale-input"
+                    type="number"
+                    min="0.25"
+                    max="10"
+                    step="0.25"
+                    value="1"
+                  />
+                  <span>x</span>
+                </label>
+                <button
+                  type="button"
+                  class="button small secondary zoom-in"
+                  title="Zoom in"
+                >
+                  +
+                </button>
+                <button
+                  type="button"
+                  class="button small secondary zoom-reset"
+                  title="Reset zoom and position (1x)"
+                >
+                  1:1
+                </button>
+              </div>
             </div>
           </div>
         </div>
