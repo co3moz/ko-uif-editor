@@ -39,8 +39,65 @@
     0 0 0 1px rgba(60, 255, 0, 0.8);
 }
 
+#view.no-outlines > *,
+#view.no-outlines [uif].hover,
+#view.no-outlines [uif].picked,
+#view.no-outlines [uif]:hover,
+#view.no-outlines [uif].picked:hover {
+  box-shadow: none !important;
+}
+
+#view.no-outlines .uif-rect-overlay {
+  display: none !important;
+}
+
+.uif-rect-overlay {
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
+  z-index: 9999;
+}
+
+.uif-rect-overlay.movable {
+  border: 1px dashed rgba(0, 229, 255, 0.9);
+  background: rgba(0, 229, 255, 0.08);
+}
+
+.uif-rect-overlay.click {
+  border: 1px dashed rgba(255, 64, 210, 0.9);
+  background: rgba(255, 64, 210, 0.08);
+}
+
+.uif-rect-overlay::after {
+  content: attr(data-label);
+  position: absolute;
+  top: -15px;
+  left: 0;
+  font-size: 10px;
+  line-height: 14px;
+  padding: 0 4px;
+  font-family: monospace;
+  white-space: nowrap;
+  color: #111;
+}
+
+.uif-rect-overlay.movable::after {
+  background: rgba(0, 229, 255, 0.9);
+}
+
+.uif-rect-overlay.click::after {
+  background: rgba(255, 64, 210, 0.9);
+  color: #fff;
+}
+
 .tree span.sub {
   color: yellow;
+}
+
+.tree span.str-preview {
+  color: #9aa0a6;
+  font-size: 11px;
+  margin-left: 5px;
 }
 
 .tree .current > .caption .sub {
@@ -181,6 +238,65 @@
   vertical-align: middle;
   cursor: pointer;
   accent-color: #0c9eff;
+}
+
+.prop-select {
+  width: 100%;
+  height: 32px;
+  margin-top: 4px;
+  background-color: #2b2b2b;
+  color: #e6e6e6;
+  border: 1px solid #585b5d;
+  padding: 0 6px;
+  font-size: 13px;
+  outline: none;
+}
+
+.prop-select:focus {
+  border-color: #0c9eff;
+}
+
+.crop-px-info {
+  margin-top: 6px;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-family: monospace;
+  color: #b7c2cc;
+  background-color: #232527;
+  border: 1px solid #45494c;
+}
+
+.progress-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.progress-preview-row input[type="range"] {
+  flex: 1 1 auto;
+  accent-color: #0c9eff;
+}
+
+.progress-preview-val {
+  min-width: 38px;
+  text-align: right;
+  font-size: 12px;
+  font-family: monospace;
+  color: #e6e6e6;
+}
+
+.anim-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.anim-frame-label {
+  font-size: 12px;
+  font-family: monospace;
+  color: #d0d0d0;
+  margin-left: auto;
 }
 
 .sp-replacer {

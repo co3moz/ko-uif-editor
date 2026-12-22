@@ -323,6 +323,8 @@ $("li.close").on("click", function () {
     Metro.dialog.open(".closeDialog");
   } else {
     renderToken++;
+    clearAllAnimTimers();
+    clearSelectionOverlays();
     lastUploadedFile = null;
     resetUifBrowserSelection();
     window.data = null;
@@ -353,6 +355,8 @@ $(".discard").on("click", function () {
   }
 
   renderToken++;
+  clearAllAnimTimers();
+  clearSelectionOverlays();
   lastUploadedFile = null;
   resetUifBrowserSelection();
   window.data = null;
@@ -482,6 +486,8 @@ async function render(data, file, options) {
     return;
   }
 
+  clearAllAnimTimers();
+  clearSelectionOverlays();
   window.data = data;
   window.selectedFile = file;
   changed = false;
@@ -565,6 +571,150 @@ function setButtonLockedState(btnObj, stateKey) {
   }
 }
 
+function findAnimatedImageContext(uif) {
+  if (!uif) return null;
+  let cur = uif;
+  while (cur && cur.father) {
+    if (
+      cur.father.type == "image" &&
+      (castToNumber(cur.father.style) & 0x10000) !== 0 &&
+      cur.type == "image"
+    ) {
+      return { parent: cur.father, frame: cur };
+    }
+    cur = cur.father;
+  }
+  return null;
+}
+
+function getAnimatedFrames(imgObj) {
+  if (!imgObj || imgObj.type != "image") return [];
+  if ((castToNumber(imgObj.style) & 0x10000) === 0) return [];
+  return (imgObj.children || []).filter((x) => x.type == "image");
+}
+
+const activeAnimTimers = new Set();
+
+function stopImageAnimation(imgObj) {
+  if (!imgObj || !imgObj.div || !imgObj.div._animTimer) return;
+  clearInterval(imgObj.div._animTimer);
+  activeAnimTimers.delete(imgObj.div._animTimer);
+  imgObj.div._animTimer = null;
+}
+
+function clearAllAnimTimers() {
+  for (let t of activeAnimTimers) {
+    clearInterval(t);
+  }
+  activeAnimTimers.clear();
+}
+
+function showAnimatedFrame(imgObj, index) {
+  if (!imgObj || !imgObj.div) return;
+  let frames = getAnimatedFrames(imgObj);
+  if (!frames.length) return;
+  let wrapped = ((index % frames.length) + frames.length) % frames.length;
+  imgObj.div._animIndex = wrapped;
+  for (let i = 0; i < frames.length; i++) {
+    if (frames[i].div) {
+      frames[i].div.style.display = i === wrapped ? "" : "none";
+    }
+  }
+}
+
+function setupAnimatedImage(imgObj) {
+  if (!imgObj || !imgObj.div) return;
+  let frames = getAnimatedFrames(imgObj);
+  let childImages = (imgObj.children || []).filter((x) => x.type == "image");
+  if (!frames.length) {
+    stopImageAnimation(imgObj);
+    for (let c of childImages) {
+      if (c.div) c.div.style.display = "";
+    }
+    return;
+  }
+  let idx = imgObj.div._animIndex != null ? imgObj.div._animIndex : 0;
+  showAnimatedFrame(imgObj, idx);
+}
+
+function applyProgressPreview(progObj, pct) {
+  if (!progObj || !progObj.div) return;
+  let clamped = Math.max(0, Math.min(100, castToNumber(pct)));
+  progObj.div._progressPreview = clamped;
+  let ratio = clamped / 100;
+  let fg = (progObj.children || []).find(
+    (c) => c.type == "image" && c.reserved == 1
+  );
+  if (fg && fg.div) {
+    fg.div.style.width = castToNumber(fg.width) * ratio + "px";
+  }
+}
+
+function setupTrackBarOrder(trackObj) {
+  if (!trackObj || !trackObj.children) return;
+  let images = trackObj.children.filter((c) => c.type == "image");
+  if (!images.length) return;
+  let thumb = images.find((c) => c.reserved == 1) || images[0];
+  for (let img of images) {
+    if (img.div) {
+      img.div.style.zIndex = img === thumb ? "2" : "1";
+    }
+  }
+}
+
+function clearSelectionOverlays() {
+  if (!view) return;
+  $(view).find(".uif-rect-overlay").remove();
+}
+
+function renderSelectionOverlays(uif) {
+  clearSelectionOverlays();
+  if (!uif || !window.data || !view) return;
+
+  let rootX = castToNumber(window.data.x);
+  let rootY = castToNumber(window.data.y);
+
+  let movW = castToNumber(uif.mov_width);
+  let movH = castToNumber(uif.mov_height);
+  if (movW > 0 && movH > 0) {
+    let movEl = document.createElement("div");
+    movEl.className = "uif-rect-overlay movable";
+    movEl.setAttribute("data-label", `movable (${movW}x${movH})`);
+    movEl.style.left = castToNumber(uif.mov_x) - rootX + "px";
+    movEl.style.top = castToNumber(uif.mov_y) - rootY + "px";
+    movEl.style.width = movW + "px";
+    movEl.style.height = movH + "px";
+    view.appendChild(movEl);
+  }
+
+  if (uif.type == "button") {
+    let clickW = castToNumber(uif.click_width);
+    let clickH = castToNumber(uif.click_height);
+    if (clickW > 0 && clickH > 0) {
+      let clickEl = document.createElement("div");
+      clickEl.className = "uif-rect-overlay click";
+      clickEl.setAttribute("data-label", `click (${clickW}x${clickH})`);
+      clickEl.style.left = castToNumber(uif.click_x) - rootX + "px";
+      clickEl.style.top = castToNumber(uif.click_y) - rootY + "px";
+      clickEl.style.width = clickW + "px";
+      clickEl.style.height = clickH + "px";
+      view.appendChild(clickEl);
+    }
+  }
+}
+
+function formatCropPixelsInfo(uif) {
+  if (!uif || uif.type != "image" || !uif.div || !uif.div._textureSize || !uif.crop) {
+    return "";
+  }
+  let { width: tw, height: th } = uif.div._textureSize;
+  let l = Math.round(castToNumber(uif.crop.left) * tw);
+  let t = Math.round(castToNumber(uif.crop.top) * th);
+  let r = Math.round(castToNumber(uif.crop.right) * tw);
+  let b = Math.round(castToNumber(uif.crop.bottom) * th);
+  return `Tex ${tw}×${th} | px: L ${l}, T ${t}, R ${r}, B ${b} (${r - l}×${b - t})`;
+}
+
 function treeClick(item) {
   picked = item.children(".caption")[0];
   if (!picked || !picked.uif) {
@@ -578,6 +728,16 @@ function treeClick(item) {
       setButtonLockedState(btnCtx.button, key);
     } else {
       showButtonState(btnCtx.button, btnCtx.stateImage);
+    }
+  }
+
+  let animCtx = findAnimatedImageContext(picked.uif);
+  if (animCtx) {
+    let frames = getAnimatedFrames(animCtx.parent);
+    let idx = frames.indexOf(animCtx.frame);
+    if (idx >= 0) {
+      stopImageAnimation(animCtx.parent);
+      showAnimatedFrame(animCtx.parent, idx);
     }
   }
 
@@ -597,6 +757,7 @@ function treeClick(item) {
   }
 
   let uif = picked.uif;
+  renderSelectionOverlays(uif);
   let rows = [];
 
   if (uif.type == "button") {
@@ -634,6 +795,45 @@ function treeClick(item) {
       </div>
     </div>`);
     }
+  }
+
+  if (uif.type == "image") {
+    let animFrames = getAnimatedFrames(uif);
+    if (animFrames.length) {
+      let curIdx = (uif.div && uif.div._animIndex) || 0;
+      let playing = !!(uif.div && uif.div._animTimer);
+      rows.push(`<div class="frame active frame-states">
+      <div class="heading">animation</div>
+      <div class="content">
+        <div class="p-2">
+          <div class="anim-controls">
+            <button type="button" class="button small ${playing ? "primary" : "secondary"} anim-play-btn">${playing ? "Pause" : "Play"}</button>
+            <button type="button" class="button small secondary anim-prev-btn" title="Previous frame">◀</button>
+            <button type="button" class="button small secondary anim-next-btn" title="Next frame">▶</button>
+            <span class="anim-frame-label">Frame ${curIdx + 1} / ${animFrames.length}</span>
+          </div>
+        </div>
+      </div>
+    </div>`);
+    }
+  }
+
+  if (uif.type == "progress") {
+    let curPct =
+      uif.div && uif.div._progressPreview != null
+        ? uif.div._progressPreview
+        : 100;
+    rows.push(`<div class="frame active frame-states">
+      <div class="heading">progress preview</div>
+      <div class="content">
+        <div class="p-2">
+          <div class="progress-preview-row">
+            <input type="range" class="progress-preview-slider" min="0" max="100" value="${curPct}" />
+            <span class="progress-preview-val">${curPct}%</span>
+          </div>
+        </div>
+      </div>
+    </div>`);
   }
 
   let cat = [
@@ -674,18 +874,34 @@ function treeClick(item) {
     cat.push({
       category: uif.type,
       children: [
+        { key: "style", type: "bitflag", bit: 0x10000, caption: "animate" },
         { key: "texture", type: "text", caption: "texture file" },
-        { key: "crop.left", type: "number", caption: "crop left" },
-        { key: "crop.top", type: "number", caption: "crop top" },
-        { key: "crop.right", type: "number", caption: "crop right" },
-        { key: "crop.bottom", type: "number", caption: "crop bottom" },
-        { key: "animFrame", type: "number" },
+        { key: "crop.left", type: "number", step: "any", caption: "crop left" },
+        { key: "crop.top", type: "number", step: "any", caption: "crop top" },
+        { key: "crop.right", type: "number", step: "any", caption: "crop right" },
+        { key: "crop.bottom", type: "number", step: "any", caption: "crop bottom" },
+        { key: "animFrame", type: "number", step: "any" },
       ],
+      footerHtml: () => {
+        let info = formatCropPixelsInfo(uif);
+        return `<div class="crop-px-info" style="display: ${info ? "block" : "none"}">${info}</div>`;
+      },
     });
   } else if (uif.type == "button") {
     cat.push({
       category: uif.type,
       children: [
+        {
+          key: "style",
+          type: "bitselect",
+          caption: "button kind",
+          mask: 0x30000,
+          options: [
+            { value: 0, label: "Normal (0)" },
+            { value: 0x10000, label: "Push (0x10000)" },
+            { value: 0x20000, label: "Check (0x20000)" },
+          ],
+        },
         { key: "click_x", type: "number", caption: "click x" },
         { key: "click_y", type: "number", caption: "click y" },
         { key: "click_width", type: "number", caption: "click width" },
@@ -703,8 +919,61 @@ function treeClick(item) {
         { key: "fontSize", type: "number" },
         { key: "fontFlags", type: "bitflag", bit: 1, caption: "bold" },
         { key: "fontFlags", type: "number" },
+        { key: "style", type: "bitflag", bit: 0x00100000, caption: "single line" },
+        {
+          key: "style",
+          type: "bitselect",
+          caption: "h-align",
+          mask: 0x00e00000,
+          options: [
+            { value: 0x00200000, label: "Left" },
+            { value: 0x00800000, label: "Center" },
+            { value: 0x00400000, label: "Right" },
+          ],
+          fallbackValue: 0x00200000,
+        },
+        {
+          key: "style",
+          type: "bitselect",
+          caption: "v-align",
+          mask: 0x07000000,
+          options: [
+            { value: 0x01000000, label: "Top" },
+            { value: 0x04000000, label: "Middle" },
+            { value: 0x02000000, label: "Bottom" },
+          ],
+          fallbackValue: 0x01000000,
+        },
+        { key: "style", type: "bitflag", bit: 0x08000000, caption: "shadow" },
+        { key: "lineSpacing", type: "number", caption: "line spacing" },
         { key: "color", type: "color" },
       ],
+    });
+  } else if (uif.type == "edit") {
+    cat.push({
+      category: uif.type,
+      children: [
+        { key: "style", type: "bitflag", bit: 0x10000000, caption: "password" },
+        { key: "style", type: "bitflag", bit: 0x80000000, caption: "multi-line" },
+        { key: "sndClick", type: "text", caption: "sound click" },
+        { key: "sndTyping", type: "text", caption: "sound typing" },
+      ],
+    });
+  } else if (uif.type == "list") {
+    cat.push({
+      category: uif.type,
+      children: [
+        { key: "font", type: "text" },
+        { key: "fontSize", type: "number" },
+        { key: "fontBold", type: "number", caption: "font bold" },
+        { key: "fontItalic", type: "number", caption: "font italic" },
+        { key: "color", type: "color" },
+      ],
+    });
+  } else if (uif.type == "static") {
+    cat.push({
+      category: uif.type,
+      children: [{ key: "sndClick", type: "text", caption: "sound click" }],
     });
   } else if (uif.type == "area") {
     cat.push({
@@ -718,13 +987,15 @@ function treeClick(item) {
 
     for (let pick of p.children) {
       if (pick.type == "number") {
+        let stepAttr = pick.step ? ` step="${pick.step}"` : "";
+        let rawNum = access(uif, pick.key);
         lrows.push(`<div class="row" style="margin: 0">
       <div class="cell-5" style="line-height: 40px">${
         pick.caption || pick.key
       }</div>
       <div class="cell-7">
-        <input type="number" class="mt-1" value="${
-          access(uif, pick.key) || "0"
+        <input type="number" class="mt-1"${stepAttr} value="${
+          rawNum != null ? rawNum : "0"
         }" key="${pick.key}">
       </div>
     </div>`);
@@ -748,18 +1019,41 @@ function treeClick(item) {
       </div>
     </div>`);
       } else if (pick.type == "bitflag") {
-        let flags = castToNumber(access(uif, pick.key));
-        let checkedAttr = flags & pick.bit ? " checked" : "";
+        let flags = castToNumber(access(uif, pick.key)) >>> 0;
+        let checkedAttr = (flags & (pick.bit >>> 0)) !== 0 ? " checked" : "";
         lrows.push(`<div class="row" style="margin: 0">
       <div class="cell-5" style="line-height: 40px">${
         pick.caption || pick.key
       }</div>
       <div class="cell-7" style="line-height: 40px">
-        <input type="checkbox" class="prop-checkbox" key="${pick.key}" data-bit="${pick.bit}"${checkedAttr}>
+        <input type="checkbox" class="prop-checkbox" key="${pick.key}" data-bit="${pick.bit >>> 0}"${checkedAttr}>
+      </div>
+    </div>`);
+      } else if (pick.type == "bitselect") {
+        let flags = castToNumber(access(uif, pick.key)) >>> 0;
+        let masked = (flags & (pick.mask >>> 0)) >>> 0;
+        let matched = pick.options.some((o) => (o.value >>> 0) === masked);
+        let selectedVal = matched
+          ? masked
+          : (pick.fallbackValue != null ? pick.fallbackValue : pick.options[0].value) >>> 0;
+        let optsHtml = pick.options
+          .map(
+            (o) =>
+              `<option value="${o.value >>> 0}"${
+                (o.value >>> 0) === selectedVal ? " selected" : ""
+              }>${o.label}</option>`
+          )
+          .join("");
+        lrows.push(`<div class="row" style="margin: 0">
+      <div class="cell-5" style="line-height: 40px">${
+        pick.caption || pick.key
+      }</div>
+      <div class="cell-7">
+        <select class="prop-select" key="${pick.key}" data-mask="${pick.mask >>> 0}">${optsHtml}</select>
       </div>
     </div>`);
       } else if (pick.type == "color") {
-        let color = access(uif, pick.key);
+        let color = access(uif, pick.key) || [255, 255, 255, 255];
         /* eslint-disable no-undef */
         lrows.push(`<div class="row" style="margin: 0">
       <div class="cell-5" style="line-height: 40px">${
@@ -777,12 +1071,14 @@ function treeClick(item) {
       }
     }
 
+    let footer = p.footerHtml ? p.footerHtml() : "";
     rows.push(`<div class="frame active">
       <div class="heading">${p.category}</div>
       <div class="content">
         <div class="p-2">
           <div class="grid">
             ${lrows.join("")}
+            ${footer}
           </div>
         </div>
       </div>
@@ -807,9 +1103,98 @@ function treeClick(item) {
         $(this).removeClass("secondary").addClass("primary");
       });
   }
+  if (uif.type == "image" && getAnimatedFrames(uif).length) {
+    let updateAnimUi = () => {
+      let frames = getAnimatedFrames(uif);
+      let idx = (uif.div && uif.div._animIndex) || 0;
+      let playing = !!(uif.div && uif.div._animTimer);
+      $(".controls .anim-frame-label").text(
+        `Frame ${idx + 1} / ${frames.length}`
+      );
+      $(".controls .anim-play-btn")
+        .text(playing ? "Pause" : "Play")
+        .toggleClass("primary", playing)
+        .toggleClass("secondary", !playing);
+    };
+    $(".controls .anim-prev-btn").on("click", function () {
+      stopImageAnimation(uif);
+      showAnimatedFrame(uif, ((uif.div && uif.div._animIndex) || 0) - 1);
+      updateAnimUi();
+    });
+    $(".controls .anim-next-btn").on("click", function () {
+      stopImageAnimation(uif);
+      showAnimatedFrame(uif, ((uif.div && uif.div._animIndex) || 0) + 1);
+      updateAnimUi();
+    });
+    $(".controls .anim-play-btn").on("click", function () {
+      if (uif.div && uif.div._animTimer) {
+        stopImageAnimation(uif);
+      } else {
+        let fps = Math.max(0.5, castToNumber(uif.animFrame) || 6);
+        let intervalMs = Math.max(16, Math.round(1000 / fps));
+        let timer = setInterval(() => {
+          let frames = getAnimatedFrames(uif);
+          if (!frames.length || !uif.div) {
+            stopImageAnimation(uif);
+            return;
+          }
+          showAnimatedFrame(uif, (uif.div._animIndex || 0) + 1);
+          if (picked && picked.uif === uif) {
+            $(".controls .anim-frame-label").text(
+              `Frame ${(uif.div._animIndex || 0) + 1} / ${frames.length}`
+            );
+          }
+        }, intervalMs);
+        uif.div._animTimer = timer;
+        activeAnimTimers.add(timer);
+      }
+      updateAnimUi();
+    });
+  }
+  if (uif.type == "progress") {
+    $(".controls .progress-preview-slider").on("input change", function () {
+      let val = Number(this.value) || 0;
+      $(".controls .progress-preview-val").text(val + "%");
+      applyProgressPreview(uif, val);
+    });
+  }
+
+  function syncBitControlsForKey(key, rawVal) {
+    let unsignedVal = castToNumber(rawVal) >>> 0;
+    $('.controls input[type="number"][key="' + key + '"]').val(unsignedVal);
+    $('.controls input[type="checkbox"][key="' + key + '"][data-bit]').each(
+      function () {
+        let bit = Number(this.getAttribute("data-bit")) >>> 0;
+        this.checked = (unsignedVal & bit) !== 0;
+      }
+    );
+    $('.controls select[key="' + key + '"][data-mask]').each(function () {
+      let mask = Number(this.getAttribute("data-mask")) >>> 0;
+      let masked = (unsignedVal & mask) >>> 0;
+      if ($(this).find('option[value="' + masked + '"]').length) {
+        this.value = String(masked);
+      }
+    });
+  }
+
   $(".controls")
-    .find("input")
-    .on("change", function (e) {
+    .find("select[key]")
+    .on("change", async function () {
+      let key = this.getAttribute("key");
+      let mask = Number(this.getAttribute("data-mask")) >>> 0;
+      let val = Number(this.value) >>> 0;
+      let current = castToNumber(access(picked.uif, key)) >>> 0;
+      let next = ((current & ~mask) | (val & mask)) >>> 0;
+      accessAndSet(picked.uif, key, next);
+      syncBitControlsForKey(key, next);
+      await UpdateAll(data);
+      renderSelectionOverlays(picked.uif);
+      changed = true;
+    });
+
+  $(".controls")
+    .find("input[key]")
+    .on("change", async function (e) {
       let type = this.getAttribute("type");
       let key = this.getAttribute("key");
 
@@ -822,21 +1207,16 @@ function treeClick(item) {
           (data.a * 255) >> 0,
         ]);
       } else if (type == "checkbox" && this.hasAttribute("data-bit")) {
-        let bit = Number(this.getAttribute("data-bit")) || 0;
-        let current = castToNumber(access(picked.uif, key));
-        let next = this.checked ? current | bit : current & ~bit;
+        let bit = Number(this.getAttribute("data-bit")) >>> 0;
+        let current = castToNumber(access(picked.uif, key)) >>> 0;
+        let next = (this.checked ? current | bit : current & ~bit) >>> 0;
         accessAndSet(picked.uif, key, next);
-        $('.controls input[type="number"][key="' + key + '"]').val(next);
+        syncBitControlsForKey(key, next);
       } else if (type == "number") {
         let num = Number(this.value);
         let safeNum = isNaN(num) ? 0 : num;
         accessAndSet(picked.uif, key, safeNum);
-        $('.controls input[type="checkbox"][key="' + key + '"][data-bit]').each(
-          function () {
-            let bit = Number(this.getAttribute("data-bit")) || 0;
-            this.checked = (safeNum & bit) !== 0;
-          }
-        );
+        syncBitControlsForKey(key, safeNum);
       } else {
         accessAndSet(picked.uif, key, this.value);
         if (key == "text") {
@@ -846,10 +1226,33 @@ function treeClick(item) {
           } else {
             $warn.hide();
           }
+          if (picked && picked.uif && picked.uif.type == "string") {
+            let $cap = $(picked);
+            let $prev = $cap.find(".str-preview");
+            if (this.value) {
+              let snip = this.value.length > 24 ? this.value.slice(0, 24) + "…" : this.value;
+              if (!$prev.length) {
+                $prev = $('<span class="str-preview"></span>').appendTo($cap);
+              }
+              $prev.text('"' + snip + '"');
+            } else {
+              $prev.remove();
+            }
+          }
         }
       }
 
-      UpdateAll(data);
+      await UpdateAll(data);
+      renderSelectionOverlays(picked.uif);
+      if (picked.uif.type == "image") {
+        let info = formatCropPixelsInfo(picked.uif);
+        let $info = $(".controls .crop-px-info");
+        if (info) {
+          $info.text(info).show();
+        } else {
+          $info.hide();
+        }
+      }
       changed = true;
       // localStorage.setItem('changed', 'true');
       // localStorage.setItem('data', JSON.stringify(getJSON(data)));
@@ -900,16 +1303,44 @@ function BuildTree(obj, father) {
         name = "normal";
       }
     }
+  } else if (
+    father &&
+    father.type == "image" &&
+    (castToNumber(father.style) & 0x10000) !== 0 &&
+    obj.type == "image" &&
+    !name
+  ) {
+    let frames = (father.children || []).filter((x) => x.type == "image");
+    let frameIdx = frames.indexOf(obj);
+    if (frameIdx >= 0) {
+      name = "frame " + (frames.length - frameIdx);
+    }
+  }
+
+  let previewHtml = "";
+  if (obj.type == "string" && obj.text) {
+    let snippet = String(obj.text);
+    if (snippet.length > 24) {
+      snippet = snippet.slice(0, 24) + "…";
+    }
+    previewHtml =
+      '<span class="str-preview">"' + escapeHtmlAttr(snippet) + '"</span>';
+  }
+
+  let defaultChecked = obj.type !== "tree";
+  if (div && !defaultChecked) {
+    div.style.visibility = "hidden";
   }
 
   let checkBox;
 
   if (div) {
     checkBox = $(
-      '<input tree checked data-role=checkbox><span class="caption"><span class="sub">' +
+      `<input tree${defaultChecked ? " checked" : ""} data-role=checkbox><span class="caption"><span class="sub">` +
         obj.type +
         "</span>" +
-        (name ? " " + name : "") +
+        (name ? " " + escapeHtmlAttr(name) : "") +
+        previewHtml +
         "</span>"
     );
     checkBox[1]._name = name;
@@ -1161,6 +1592,18 @@ async function UpdateView(obj, silent) {
   if (obj.type == "button") {
     setupButtonStates(obj);
   }
+
+  if (obj.type == "image") {
+    setupAnimatedImage(obj);
+  }
+
+  if (obj.type == "trackbar") {
+    setupTrackBarOrder(obj);
+  }
+
+  if (obj.type == "progress" && div._progressPreview != null) {
+    applyProgressPreview(obj, div._progressPreview);
+  }
 }
 
 async function UpdateAll(obj) {
@@ -1202,6 +1645,14 @@ async function BuildView(obj, token, silent) {
 
   if (obj.type == "button") {
     setupButtonStates(obj);
+  }
+
+  if (obj.type == "image") {
+    setupAnimatedImage(obj);
+  }
+
+  if (obj.type == "trackbar") {
+    setupTrackBarOrder(obj);
   }
 
   return div;
@@ -1282,6 +1733,7 @@ async function fillWithImageTexture(div, image, silent) {
   div.style.opacity = 1;
 
   if (imgData.noimage) {
+    div._textureSize = null;
     if (imgData.blank && image.children && image.children.length) {
       div.style.backgroundImage = "";
     } else {
@@ -1290,14 +1742,22 @@ async function fillWithImageTexture(div, image, silent) {
         div.style.opacity = 0.2;
       }
     }
-    div.style.backgroundSize = undefined;
-    div.style.backgroundPositionX = undefined;
-    div.style.backgroundPositionY = undefined;
+    div.style.backgroundSize = "";
+    div.style.backgroundPositionX = "";
+    div.style.backgroundPositionY = "";
+    div.style.backgroundRepeat = "";
   } else {
-    let width = (image.crop.right - image.crop.left) * imgData.image.width;
-    let height = (image.crop.bottom - image.crop.top) * imgData.image.height;
-    let rw = image.width / width;
-    let rh = image.height / height;
+    let texW = imgData.image.width;
+    let texH = imgData.image.height;
+    div._textureSize = { width: texW, height: texH };
+
+    let crop = image.crop || { left: 0, top: 0, right: 1, bottom: 1 };
+    let cropL = castToNumber(crop.left);
+    let cropT = castToNumber(crop.top);
+    let cropR = castToNumber(crop.right);
+    let cropB = castToNumber(crop.bottom);
+    let du = cropR - cropL;
+    let dv = cropB - cropT;
 
     if (resourceBlob[image.texture]) {
       div.style.backgroundImage = 'url("' + resourceBlob[image.texture] + '")';
@@ -1306,13 +1766,20 @@ async function fillWithImageTexture(div, image, silent) {
         'url("' + buildTextureResourceUrl(image.texture) + '")';
     }
 
-    div.style.backgroundSize =
-      imgData.image.width * rw + "px " + imgData.image.height * rh + "px";
-    div.style.backgroundPositionX =
-      "-" + image.crop.left * imgData.image.width * rw + "px";
-    div.style.backgroundPositionY =
-      "-" + image.crop.top * imgData.image.height * rh + "px";
+    div.style.backgroundRepeat = "no-repeat";
     div.style.imageRendering = isHdEnabled() ? "auto" : "pixelated";
+
+    if (du <= 0 || dv <= 0 || !castToNumber(image.width) || !castToNumber(image.height)) {
+      div.style.backgroundSize = "100% 100%";
+      div.style.backgroundPositionX = "0px";
+      div.style.backgroundPositionY = "0px";
+    } else {
+      let bgW = castToNumber(image.width) / du;
+      let bgH = castToNumber(image.height) / dv;
+      div.style.backgroundSize = bgW + "px " + bgH + "px";
+      div.style.backgroundPositionX = -cropL * bgW + "px";
+      div.style.backgroundPositionY = -cropT * bgH + "px";
+    }
   }
 
   // if (image.children) {
@@ -1494,6 +1961,8 @@ document.body.ondrop = function dropHandler(ev) {
 };
 
 function fileDrop() {
+  clearAllAnimTimers();
+  clearSelectionOverlays();
   window.data = null;
   window.selectedFile = null;
 
@@ -1536,9 +2005,21 @@ const $uifFilter = $("#uif-filter");
 const $uifCounter = $("#uif-counter");
 const $uifStatus = $("#uif-status");
 const $uifEucKr = $("#uif-euckr");
+const $uifOutlines = $("#uif-outlines");
 const $uifHdWrap = $("#uif-hd-wrap");
 const $uifHd = $("#uif-hd");
 let hdAvailable = false;
+
+if (localStorage.getItem("uif_outlines") === "false") {
+  $uifOutlines.prop("checked", false);
+  $(view).addClass("no-outlines");
+}
+
+$uifOutlines.on("change", function () {
+  localStorage.setItem("uif_outlines", this.checked ? "true" : "false");
+  $(view).toggleClass("no-outlines", !this.checked);
+  this.blur();
+});
 
 function isHdEnabled() {
   return hdAvailable && $uifHd.is(":checked");
