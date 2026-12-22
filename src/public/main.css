@@ -299,6 +299,275 @@
   margin-left: auto;
 }
 
+/* ---------- Texture Crop Helper Modal ---------- */
+.crop-modal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  background: rgba(0, 0, 0, 0.72);
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.crop-modal.open {
+  display: flex;
+}
+
+.crop-modal-dialog {
+  width: min(1160px, 95vw);
+  height: min(820px, 92vh);
+  background: #2b2b2b;
+  border: 1px solid #585b5d;
+  box-shadow: 0 10px 36px rgba(0, 0, 0, 0.7);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.crop-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background: #3c3f41;
+  border-bottom: 1px solid #585b5d;
+  user-select: none;
+}
+
+.crop-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #f0f0f0;
+  overflow: hidden;
+}
+
+.crop-tex-meta {
+  font-weight: 400;
+  font-size: 12px;
+  font-family: monospace;
+  color: #9dd1ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.crop-modal-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.crop-modal-toolbar .button.small {
+  height: 26px;
+  line-height: 24px;
+  padding: 0 8px;
+  min-width: 28px;
+}
+
+.crop-zoom-label {
+  min-width: 40px;
+  text-align: center;
+  font-size: 12px;
+  font-family: monospace;
+  color: #e6e6e6;
+}
+
+.crop-modal-body {
+  flex: 1 1 auto;
+  display: flex;
+  min-height: 0;
+}
+
+.crop-viewport {
+  flex: 1 1 auto;
+  overflow: auto;
+  position: relative;
+  background: #1b1d1f;
+  padding: 20px;
+  user-select: none;
+}
+
+.crop-canvas-wrap {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  cursor: crosshair;
+  background-color: #262626;
+  background-image:
+    linear-gradient(45deg, #333 25%, transparent 25%),
+    linear-gradient(-45deg, #333 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #333 75%),
+    linear-gradient(-45deg, transparent 75%, #333 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  box-shadow: 0 0 0 1px #585b5d;
+}
+
+.crop-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  pointer-events: none;
+  user-select: none;
+}
+
+.crop-box {
+  position: absolute;
+  border: 1px solid #00e5ff;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55);
+  box-sizing: border-box;
+  cursor: move;
+}
+
+.crop-handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  background: #ffd166;
+  border: 1px solid #111;
+  box-sizing: border-box;
+}
+
+.crop-handle.nw { left: -5px; top: -5px; cursor: nwse-resize; }
+.crop-handle.n  { left: 50%; top: -5px; margin-left: -4px; cursor: ns-resize; }
+.crop-handle.ne { right: -5px; top: -5px; cursor: nesw-resize; }
+.crop-handle.e  { right: -5px; top: 50%; margin-top: -4px; cursor: ew-resize; }
+.crop-handle.se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+.crop-handle.s  { left: 50%; bottom: -5px; margin-left: -4px; cursor: ns-resize; }
+.crop-handle.sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
+.crop-handle.w  { left: -5px; top: 50%; margin-top: -4px; cursor: ew-resize; }
+
+.crop-sidebar {
+  width: 270px;
+  flex: 0 0 270px;
+  border-left: 1px solid #585b5d;
+  background: #313335;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.crop-section-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #9aa0a6;
+  margin-top: 2px;
+}
+
+.crop-preview-stage {
+  height: 110px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px solid #4c4f52;
+  background-color: #262626;
+  background-image:
+    linear-gradient(45deg, #333 25%, transparent 25%),
+    linear-gradient(-45deg, #333 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #333 75%),
+    linear-gradient(-45deg, transparent 75%, #333 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+}
+
+.crop-preview {
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  box-shadow: 0 0 0 1px rgba(0, 229, 255, 0.7);
+}
+
+.crop-px-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.crop-px-grid label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  font-family: monospace;
+  color: #d0d0d0;
+}
+
+.crop-px-grid input {
+  width: 82px;
+  height: 28px;
+  background: #232527;
+  color: #f0f0f0;
+  border: 1px solid #585b5d;
+  padding: 0 6px;
+  font-size: 12px;
+  font-family: monospace;
+  outline: none;
+}
+
+.crop-px-grid input:focus {
+  border-color: #0c9eff;
+}
+
+.crop-uv-readout {
+  font-size: 11px;
+  font-family: monospace;
+  line-height: 1.5;
+  color: #c7d4e0;
+  background: #232527;
+  border: 1px solid #45494c;
+  padding: 6px 8px;
+  white-space: pre;
+}
+
+.crop-cursor-readout {
+  font-size: 11px;
+  font-family: monospace;
+  color: #ffd166;
+  min-height: 16px;
+}
+
+.crop-sync-wh {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0;
+  font-size: 12px;
+  color: #e0e0e0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.crop-hint-text {
+  font-size: 11px;
+  color: #9aa0a6;
+  line-height: 1.4;
+}
+
+.crop-modal-actions {
+  margin-top: auto;
+  display: flex;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #4c4f52;
+}
+
+.crop-modal-actions .button {
+  flex: 1 1 0;
+}
+
 .sp-replacer {
   background-color: #2b2b2b;
   color: #fff;

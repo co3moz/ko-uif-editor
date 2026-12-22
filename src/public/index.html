@@ -219,6 +219,79 @@
       <div class="_state">loading..</div>
     </div>
 
+    <div id="crop-helper-modal" class="crop-modal">
+      <div class="crop-modal-dialog">
+        <div class="crop-modal-header">
+          <div class="crop-modal-title">
+            <span class="mif-crop"></span>
+            <span>Texture Crop Helper</span>
+            <span id="crop-tex-meta" class="crop-tex-meta"></span>
+          </div>
+          <div class="crop-modal-toolbar">
+            <button type="button" class="button small secondary crop-zoom-out" title="Zoom out">−</button>
+            <span id="crop-zoom-label" class="crop-zoom-label">1x</span>
+            <button type="button" class="button small secondary crop-zoom-in" title="Zoom in">+</button>
+            <button type="button" class="button small secondary crop-zoom-fit" title="Fit texture">Fit</button>
+            <button type="button" class="button small secondary crop-modal-close" title="Close (Esc)">✕</button>
+          </div>
+        </div>
+
+        <div class="crop-modal-body">
+          <div id="crop-viewport" class="crop-viewport">
+            <div id="crop-canvas-wrap" class="crop-canvas-wrap">
+              <img id="crop-img" class="crop-img" alt="Texture" draggable="false" />
+              <div id="crop-box" class="crop-box">
+                <div class="crop-handle nw" data-handle="nw"></div>
+                <div class="crop-handle n" data-handle="n"></div>
+                <div class="crop-handle ne" data-handle="ne"></div>
+                <div class="crop-handle e" data-handle="e"></div>
+                <div class="crop-handle se" data-handle="se"></div>
+                <div class="crop-handle s" data-handle="s"></div>
+                <div class="crop-handle sw" data-handle="sw"></div>
+                <div class="crop-handle w" data-handle="w"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="crop-sidebar">
+            <div class="crop-section-title">Preview</div>
+            <div class="crop-preview-stage">
+              <div id="crop-preview" class="crop-preview"></div>
+            </div>
+
+            <div class="crop-section-title">Pixels (px)</div>
+            <div class="crop-px-grid">
+              <label>L <input type="number" id="crop-px-l" step="1" /></label>
+              <label>T <input type="number" id="crop-px-t" step="1" /></label>
+              <label>R <input type="number" id="crop-px-r" step="1" /></label>
+              <label>B <input type="number" id="crop-px-b" step="1" /></label>
+              <label>W <input type="number" id="crop-px-w" step="1" min="1" /></label>
+              <label>H <input type="number" id="crop-px-h" step="1" min="1" /></label>
+            </div>
+
+            <div class="crop-section-title">UV (0..1)</div>
+            <div id="crop-uv-readout" class="crop-uv-readout"></div>
+
+            <div id="crop-cursor-readout" class="crop-cursor-readout">Hover texture for px / UV</div>
+
+            <label class="crop-sync-wh">
+              <input type="checkbox" id="crop-sync-wh" class="prop-checkbox" />
+              <span>Also update element width / height</span>
+            </label>
+
+            <div class="crop-hint-text">
+              Drag to select or move. Drag handles to resize. Wheel to zoom. Arrows nudge 1px (Shift+Arrows resize).
+            </div>
+
+            <div class="crop-modal-actions">
+              <button type="button" class="button secondary crop-modal-close">Cancel</button>
+              <button type="button" class="button primary crop-modal-apply">Apply Crop</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <script src="main.js"></script>
   </body>
 </html>

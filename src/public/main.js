@@ -884,7 +884,10 @@ function treeClick(item) {
       ],
       footerHtml: () => {
         let info = formatCropPixelsInfo(uif);
-        return `<div class="crop-px-info" style="display: ${info ? "block" : "none"}">${info}</div>`;
+        return `<div class="crop-px-info" style="display: ${info ? "block" : "none"}">${info}</div>
+        <button type="button" class="button small primary w-100 mt-2 open-crop-helper" title="Open visual texture crop picker">
+          <span class="mif-crop"></span> Crop Helper
+        </button>`;
       },
     });
   } else if (uif.type == "button") {
@@ -1102,6 +1105,11 @@ function treeClick(item) {
           .addClass("secondary");
         $(this).removeClass("secondary").addClass("primary");
       });
+  }
+  if (uif.type == "image") {
+    $(".controls .open-crop-helper").on("click", function () {
+      openCropHelper(uif);
+    });
   }
   if (uif.type == "image" && getAnimatedFrames(uif).length) {
     let updateAnimUi = () => {
@@ -2319,7 +2327,11 @@ document.addEventListener("keydown", function (e) {
     return;
   }
 
-  if ($(".dialog.open").length || $(".window").length) {
+  if (
+    $(".dialog.open").length ||
+    $(".window").length ||
+    $("#crop-helper-modal.open").length
+  ) {
     return;
   }
 
@@ -2554,5 +2566,381 @@ function resetViewZoomAndPan() {
 
   $(viewScaleInput).on("blur", function () {
     this.value = String(viewScale);
+  });
+})();
+
+/* ---------- Texture Crop Helper ---------- */
+(function initCropHelper() {
+  const modalEl = document.getElementById("crop-helper-modal");
+  if (!modalEl) return;
+
+  const viewportEl = document.getElementById("crop-viewport");
+  const canvasWrapEl = document.getElementById("crop-canvas-wrap");
+  const imgEl = document.getElementById("crop-img");
+  const boxEl = document.getElementById("crop-box");
+  const metaEl = document.getElementById("crop-tex-meta");
+  const zoomLabelEl = document.getElementById("crop-zoom-label");
+  const previewEl = document.getElementById("crop-preview");
+  const uvReadoutEl = document.getElementById("crop-uv-readout");
+  const cursorReadoutEl = document.getElementById("crop-cursor-readout");
+  const syncWhEl = document.getElementById("crop-sync-wh");
+
+  const pxInputs = {
+    l: document.getElementById("crop-px-l"),
+    t: document.getElementById("crop-px-t"),
+    r: document.getElementById("crop-px-r"),
+    b: document.getElementById("crop-px-b"),
+    w: document.getElementById("crop-px-w"),
+    h: document.getElementById("crop-px-h"),
+  };
+
+  const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16];
+
+  let targetUif = null;
+  let texW = 0;
+  let texH = 0;
+  let texSrc = "";
+  let zoom = 1;
+  let sel = { l: 0, t: 0, r: 1, b: 1 };
+
+  function clampInt(val, min, max) {
+    return Math.max(min, Math.min(max, Math.round(val)));
+  }
+
+  function normalizeSel(next) {
+    let l = clampInt(next.l, 0, Math.max(0, texW - 1));
+    let t = clampInt(next.t, 0, Math.max(0, texH - 1));
+    let r = clampInt(next.r, l + 1, texW);
+    let b = clampInt(next.b, t + 1, texH);
+    sel = { l, t, r, b };
+  }
+
+  function updateCropUi() {
+    if (!texW || !texH) return;
+
+    canvasWrapEl.style.width = Math.round(texW * zoom) + "px";
+    canvasWrapEl.style.height = Math.round(texH * zoom) + "px";
+    zoomLabelEl.textContent =
+      (Math.round(zoom * 100) / 100) + "x";
+
+    boxEl.style.left = sel.l * zoom + "px";
+    boxEl.style.top = sel.t * zoom + "px";
+    boxEl.style.width = Math.max(1, (sel.r - sel.l) * zoom) + "px";
+    boxEl.style.height = Math.max(1, (sel.b - sel.t) * zoom) + "px";
+
+    const w = sel.r - sel.l;
+    const h = sel.b - sel.t;
+    if (document.activeElement !== pxInputs.l) pxInputs.l.value = String(sel.l);
+    if (document.activeElement !== pxInputs.t) pxInputs.t.value = String(sel.t);
+    if (document.activeElement !== pxInputs.r) pxInputs.r.value = String(sel.r);
+    if (document.activeElement !== pxInputs.b) pxInputs.b.value = String(sel.b);
+    if (document.activeElement !== pxInputs.w) pxInputs.w.value = String(w);
+    if (document.activeElement !== pxInputs.h) pxInputs.h.value = String(h);
+
+    const uL = sel.l / texW;
+    const uT = sel.t / texH;
+    const uR = sel.r / texW;
+    const uB = sel.b / texH;
+    uvReadoutEl.textContent =
+      `left:   ${uL}\n` +
+      `top:    ${uT}\n` +
+      `right:  ${uR}\n` +
+      `bottom: ${uB}`;
+
+    // Cropped sprite preview thumbnail
+    const maxW = 228;
+    const maxH = 96;
+    const pScale = Math.min(maxW / Math.max(1, w), maxH / Math.max(1, h), 3);
+    previewEl.style.width = Math.max(1, Math.round(w * pScale)) + "px";
+    previewEl.style.height = Math.max(1, Math.round(h * pScale)) + "px";
+    previewEl.style.backgroundImage = `url("${texSrc}")`;
+    previewEl.style.backgroundSize = `${texW * pScale}px ${texH * pScale}px`;
+    previewEl.style.backgroundPosition = `${-sel.l * pScale}px ${-sel.t * pScale}px`;
+  }
+
+  function setZoom(nextZoom, pivotClientX, pivotClientY) {
+    const clamped = Math.max(0.25, Math.min(16, Math.round(nextZoom * 100) / 100));
+    if (pivotClientX != null && pivotClientY != null) {
+      const wrapRect = canvasWrapEl.getBoundingClientRect();
+      const vpRect = viewportEl.getBoundingClientRect();
+      const imgX = (pivotClientX - wrapRect.left) / zoom;
+      const imgY = (pivotClientY - wrapRect.top) / zoom;
+      zoom = clamped;
+      updateCropUi();
+      const vpMouseX = pivotClientX - vpRect.left;
+      const vpMouseY = pivotClientY - vpRect.top;
+      viewportEl.scrollLeft = imgX * zoom - vpMouseX + 20;
+      viewportEl.scrollTop = imgY * zoom - vpMouseY + 20;
+    } else {
+      zoom = clamped;
+      updateCropUi();
+    }
+  }
+
+  function fitZoom() {
+    if (!texW || !texH) return;
+    const availW = Math.max(100, viewportEl.clientWidth - 48);
+    const availH = Math.max(100, viewportEl.clientHeight - 48);
+    const fit = Math.min(availW / texW, availH / texH, 4);
+    setZoom(Math.max(0.25, fit));
+  }
+
+  function clientToTexPx(clientX, clientY) {
+    const rect = canvasWrapEl.getBoundingClientRect();
+    const x = Math.round((clientX - rect.left) / zoom);
+    const y = Math.round((clientY - rect.top) / zoom);
+    return {
+      x: Math.max(0, Math.min(texW, x)),
+      y: Math.max(0, Math.min(texH, y)),
+    };
+  }
+
+  function closeCropHelper() {
+    modalEl.classList.remove("open");
+    targetUif = null;
+  }
+
+  window.openCropHelper = async function openCropHelper(uif) {
+    if (!uif || uif.type != "image") return;
+    if (!uif.texture) {
+      Metro.toast.create("Texture file is empty.", null, 3000, "warning");
+      return;
+    }
+
+    const imgData = await getImage(uif.texture);
+    if (!imgData || imgData.noimage || !imgData.image) {
+      Metro.toast.create("Texture could not be loaded: " + uif.texture, null, 4000, "alert");
+      return;
+    }
+
+    targetUif = uif;
+    texW = imgData.image.width;
+    texH = imgData.image.height;
+    texSrc = imgData.image.src;
+
+    imgEl.src = texSrc;
+    metaEl.textContent = `${uif.texture} (${texW}×${texH})`;
+    syncWhEl.checked = false;
+    cursorReadoutEl.textContent = "Hover texture for px / UV";
+
+    const c = uif.crop || { left: 0, top: 0, right: 1, bottom: 1 };
+    const initL = Math.round(castToNumber(c.left) * texW);
+    const initT = Math.round(castToNumber(c.top) * texH);
+    const initR = Math.round(castToNumber(c.right) * texW);
+    const initB = Math.round(castToNumber(c.bottom) * texH);
+    if (initR > initL && initB > initT) {
+      normalizeSel({ l: initL, t: initT, r: initR, b: initB });
+    } else {
+      normalizeSel({ l: 0, t: 0, r: texW, b: texH });
+    }
+
+    modalEl.classList.add("open");
+    fitZoom();
+
+    // Scroll to bring the current selection into view
+    const centerX = ((sel.l + sel.r) / 2) * zoom;
+    const centerY = ((sel.t + sel.b) / 2) * zoom;
+    viewportEl.scrollLeft = Math.max(0, centerX - viewportEl.clientWidth / 2 + 20);
+    viewportEl.scrollTop = Math.max(0, centerY - viewportEl.clientHeight / 2 + 20);
+  };
+
+  let dragMode = null; // 'draw' | 'move' | handle string
+  let dragStartPx = null;
+  let dragStartSel = null;
+
+  canvasWrapEl.addEventListener("mousedown", function (e) {
+    if (e.button !== 0 || !texW || !texH) return;
+    e.preventDefault();
+
+    const handle = e.target.getAttribute("data-handle");
+    const pt = clientToTexPx(e.clientX, e.clientY);
+    dragStartPx = pt;
+    dragStartSel = { ...sel };
+
+    if (handle) {
+      dragMode = handle;
+    } else if (e.target === boxEl) {
+      dragMode = "move";
+    } else {
+      dragMode = "draw";
+      const startX = Math.min(texW - 1, pt.x);
+      const startY = Math.min(texH - 1, pt.y);
+      dragStartPx = { x: startX, y: startY };
+      normalizeSel({ l: startX, t: startY, r: startX + 1, b: startY + 1 });
+      updateCropUi();
+    }
+  });
+
+  window.addEventListener("mousemove", function (e) {
+    if (!modalEl.classList.contains("open") || !texW || !texH) return;
+
+    const pt = clientToTexPx(e.clientX, e.clientY);
+    if (canvasWrapEl.contains(e.target) || dragMode) {
+      cursorReadoutEl.textContent =
+        `Cursor: ${pt.x}, ${pt.y} px | u ${(pt.x / texW).toFixed(5)}, v ${(pt.y / texH).toFixed(5)}`;
+    }
+
+    if (!dragMode || !dragStartPx || !dragStartSel) return;
+
+    if (dragMode === "draw") {
+      const l = Math.min(dragStartPx.x, pt.x);
+      const t = Math.min(dragStartPx.y, pt.y);
+      const r = Math.max(dragStartPx.x, pt.x);
+      const b = Math.max(dragStartPx.y, pt.y);
+      normalizeSel({ l, t, r: Math.max(l + 1, r), b: Math.max(t + 1, b) });
+    } else if (dragMode === "move") {
+      const dx = pt.x - dragStartPx.x;
+      const dy = pt.y - dragStartPx.y;
+      const w = dragStartSel.r - dragStartSel.l;
+      const h = dragStartSel.b - dragStartSel.t;
+      const nl = clampInt(dragStartSel.l + dx, 0, texW - w);
+      const nt = clampInt(dragStartSel.t + dy, 0, texH - h);
+      sel = { l: nl, t: nt, r: nl + w, b: nt + h };
+    } else {
+      let { l, t, r, b } = dragStartSel;
+      if (dragMode.includes("w")) l = Math.min(pt.x, r - 1);
+      if (dragMode.includes("e")) r = Math.max(pt.x, l + 1);
+      if (dragMode.includes("n")) t = Math.min(pt.y, b - 1);
+      if (dragMode.includes("s")) b = Math.max(pt.y, t + 1);
+      normalizeSel({ l, t, r, b });
+    }
+    updateCropUi();
+  });
+
+  window.addEventListener("mouseup", function () {
+    dragMode = null;
+    dragStartPx = null;
+    dragStartSel = null;
+  });
+
+  viewportEl.addEventListener(
+    "wheel",
+    function (e) {
+      if (!modalEl.classList.contains("open")) return;
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+      setZoom(zoom * factor, e.clientX, e.clientY);
+    },
+    { passive: false }
+  );
+
+  $(pxInputs.l).on("input change", function () {
+    normalizeSel({ ...sel, l: Number(this.value) || 0 });
+    updateCropUi();
+  });
+  $(pxInputs.t).on("input change", function () {
+    normalizeSel({ ...sel, t: Number(this.value) || 0 });
+    updateCropUi();
+  });
+  $(pxInputs.r).on("input change", function () {
+    normalizeSel({ ...sel, r: Number(this.value) || 1 });
+    updateCropUi();
+  });
+  $(pxInputs.b).on("input change", function () {
+    normalizeSel({ ...sel, b: Number(this.value) || 1 });
+    updateCropUi();
+  });
+  $(pxInputs.w).on("input change", function () {
+    const w = Math.max(1, Number(this.value) || 1);
+    normalizeSel({ ...sel, r: sel.l + w });
+    updateCropUi();
+  });
+  $(pxInputs.h).on("input change", function () {
+    const h = Math.max(1, Number(this.value) || 1);
+    normalizeSel({ ...sel, b: sel.t + h });
+    updateCropUi();
+  });
+
+  $(".crop-zoom-in").on("click", function () {
+    const next = ZOOM_STEPS.find((s) => s > zoom + 0.001) || ZOOM_STEPS[ZOOM_STEPS.length - 1];
+    setZoom(next);
+  });
+  $(".crop-zoom-out").on("click", function () {
+    let prev = ZOOM_STEPS[0];
+    for (let i = ZOOM_STEPS.length - 1; i >= 0; i--) {
+      if (ZOOM_STEPS[i] < zoom - 0.001) {
+        prev = ZOOM_STEPS[i];
+        break;
+      }
+    }
+    setZoom(prev);
+  });
+  $(".crop-zoom-fit").on("click", function () {
+    fitZoom();
+  });
+  $(".crop-modal-close").on("click", function () {
+    closeCropHelper();
+  });
+  modalEl.addEventListener("mousedown", function (e) {
+    if (e.target === modalEl) {
+      closeCropHelper();
+    }
+  });
+
+  $(".crop-modal-apply").on("click", async function () {
+    if (!targetUif || !texW || !texH) return;
+
+    const uL = sel.l / texW;
+    const uT = sel.t / texH;
+    const uR = sel.r / texW;
+    const uB = sel.b / texH;
+
+    targetUif.crop = { left: uL, top: uT, right: uR, bottom: uB };
+
+    if (syncWhEl.checked) {
+      targetUif.width = sel.r - sel.l;
+      targetUif.height = sel.b - sel.t;
+      $('.controls input[key="width"]').val(targetUif.width);
+      $('.controls input[key="height"]').val(targetUif.height);
+    }
+
+    $('.controls input[key="crop.left"]').val(uL);
+    $('.controls input[key="crop.top"]').val(uT);
+    $('.controls input[key="crop.right"]').val(uR);
+    $('.controls input[key="crop.bottom"]').val(uB);
+
+    await UpdateAll(window.data);
+    renderSelectionOverlays(targetUif);
+    const info = formatCropPixelsInfo(targetUif);
+    if (info) {
+      $(".controls .crop-px-info").text(info).show();
+    }
+    changed = true;
+    closeCropHelper();
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (!modalEl.classList.contains("open")) return;
+
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeCropHelper();
+      return;
+    }
+
+    const active = document.activeElement;
+    if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
+      return;
+    }
+
+    let dx = 0;
+    let dy = 0;
+    if (e.key === "ArrowLeft") dx = -1;
+    else if (e.key === "ArrowRight") dx = 1;
+    else if (e.key === "ArrowUp") dy = -1;
+    else if (e.key === "ArrowDown") dy = 1;
+    else return;
+
+    e.preventDefault();
+    if (e.shiftKey) {
+      normalizeSel({ ...sel, r: sel.r + dx, b: sel.b + dy });
+    } else {
+      const w = sel.r - sel.l;
+      const h = sel.b - sel.t;
+      const nl = clampInt(sel.l + dx, 0, texW - w);
+      const nt = clampInt(sel.t + dy, 0, texH - h);
+      sel = { l: nl, t: nt, r: nl + w, b: nt + h };
+    }
+    updateCropUi();
   });
 })();
