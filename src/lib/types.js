@@ -18,6 +18,8 @@ module.exports = {
   ICONSLOT: 13,
   LIST: 14,
 
+  TREE: 15,
+  TREE_NODE: 16,
   UNK15: 15,
   UNK16: 16,
   UNK17: 17,

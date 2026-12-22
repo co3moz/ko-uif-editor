@@ -701,6 +701,7 @@ function treeClick(item) {
         { key: "text", type: "text" },
         { key: "font", type: "text" },
         { key: "fontSize", type: "number" },
+        { key: "fontFlags", type: "bitflag", bit: 1, caption: "bold" },
         { key: "fontFlags", type: "number" },
         { key: "color", type: "color" },
       ],
@@ -744,6 +745,17 @@ function treeClick(item) {
         <input type="text" class="mt-1" value="${escapeHtmlAttr(strVal)}" ${
           pick.readonly ? " readonly" : ""
         } key="${pick.key}">${wsWarnHtml}
+      </div>
+    </div>`);
+      } else if (pick.type == "bitflag") {
+        let flags = castToNumber(access(uif, pick.key));
+        let checkedAttr = flags & pick.bit ? " checked" : "";
+        lrows.push(`<div class="row" style="margin: 0">
+      <div class="cell-5" style="line-height: 40px">${
+        pick.caption || pick.key
+      }</div>
+      <div class="cell-7" style="line-height: 40px">
+        <input type="checkbox" class="prop-checkbox" key="${pick.key}" data-bit="${pick.bit}"${checkedAttr}>
       </div>
     </div>`);
       } else if (pick.type == "color") {
@@ -809,9 +821,22 @@ function treeClick(item) {
           data.b,
           (data.a * 255) >> 0,
         ]);
+      } else if (type == "checkbox" && this.hasAttribute("data-bit")) {
+        let bit = Number(this.getAttribute("data-bit")) || 0;
+        let current = castToNumber(access(picked.uif, key));
+        let next = this.checked ? current | bit : current & ~bit;
+        accessAndSet(picked.uif, key, next);
+        $('.controls input[type="number"][key="' + key + '"]').val(next);
       } else if (type == "number") {
         let num = Number(this.value);
-        accessAndSet(picked.uif, key, isNaN(num) ? 0 : num);
+        let safeNum = isNaN(num) ? 0 : num;
+        accessAndSet(picked.uif, key, safeNum);
+        $('.controls input[type="checkbox"][key="' + key + '"][data-bit]').each(
+          function () {
+            let bit = Number(this.getAttribute("data-bit")) || 0;
+            this.checked = (safeNum & bit) !== 0;
+          }
+        );
       } else {
         accessAndSet(picked.uif, key, this.value);
         if (key == "text") {
@@ -1082,32 +1107,44 @@ async function UpdateView(obj, silent) {
 
   if (obj.type == "string") {
     let color = obj.color || [255, 255, 255, 255];
-    div.style.color = `rgba(${color[0]}, ${color[1]}, ${color[2]}, ${
-      color[3] / 255
-    })`;
-    div.style.fontFamily = obj.font || "";
-    div.style.fontSize = (obj.fontSize || 10) + "px";
+    let alpha = color[3] / 255;
+    div.style.color = `rgba(${color[0]}, ${color[1]}, ${color[2]}, ${alpha})`;
+
+    let rawFontSize = castToNumber(obj.fontSize) || 11;
+    let cellPx = Math.floor((rawFontSize * 96 + 36) / 72);
+    let emPx = Math.max(6, Math.round(cellPx * 0.8));
+    let isBold = (castToNumber(obj.fontFlags) & 1) !== 0;
+
+    div.style.fontFamily = "Arial, sans-serif";
+    div.style.fontSize = emPx + "px";
+    div.style.lineHeight = cellPx + "px";
+    div.style.fontWeight = isBold ? "bold" : "normal";
     div.style.display = "table";
 
-    let line = obj.style & 0x00100000 ? "single" : "multiple";
-    let horizontal_align =
-      obj.style & 0x00200000
-        ? "left"
-        : obj.style & 0x00400000
-        ? "right"
-        : obj.style & 0x00800000
-        ? "center"
-        : undefined;
-    let vertical_align =
-      obj.style & 0x01000000
-        ? "top"
-        : obj.style & 0x02000000
-        ? "bottom"
-        : obj.style & 0x04000000
-        ? "middle"
-        : undefined;
+    let style = castToNumber(obj.style);
+    let isSingleLine = (style & 0x00100000) !== 0;
+    let horizontal_align = "left";
+    let vertical_align = "top";
 
-    div.style.textAlign = horizontal_align || "";
+    if (isSingleLine) {
+      if (style & 0x00400000) {
+        horizontal_align = "right";
+      } else if (style & 0x00800000) {
+        horizontal_align = "center";
+      }
+      if (style & 0x02000000) {
+        vertical_align = "bottom";
+      } else if (style & 0x04000000) {
+        vertical_align = "middle";
+      }
+    }
+
+    div.style.textAlign = horizontal_align;
+    div.style.overflow = isSingleLine ? "hidden" : "";
+    div.style.textShadow =
+      style & 0x08000000
+        ? `1px 1px 0 rgba(0, 0, 0, ${alpha}), 2px 2px 0 rgba(0, 0, 0, ${alpha})`
+        : "";
 
     if (!div._textDiv) {
       let textDiv = document.createElement("div");
@@ -1117,8 +1154,8 @@ async function UpdateView(obj, silent) {
       div.insertBefore(textDiv, div.firstChild);
     }
     div._textDiv.textContent = obj.text || "";
-    div._textDiv.style.whiteSpace = line === "single" ? "pre" : "break-spaces";
-    div._textDiv.style.verticalAlign = vertical_align || "";
+    div._textDiv.style.whiteSpace = isSingleLine ? "pre" : "break-spaces";
+    div._textDiv.style.verticalAlign = vertical_align;
   }
 
   if (obj.type == "button") {

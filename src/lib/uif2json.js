@@ -140,7 +140,7 @@ function base(buf, type, depth) {
         obj.fontSize = readInteger(buf);
         obj.color = readArray(buf, 4);
         obj.fontBold = readInteger(buf);
-        obj.fontItalic = readString(buf);
+        obj.fontItalic = readInteger(buf);
 
         obj.color = [obj.color[2], obj.color[1], obj.color[0], obj.color[3]]; // rgba
       }
@@ -165,11 +165,11 @@ function base(buf, type, depth) {
         obj.sndClick = readString(buf);
       }
       break;
-    case types.UNK15:
-      obj.type = 'unk15';
+    case types.TREE:
+      obj.type = 'tree';
       break;
-    case types.UNK16:
-      obj.type = 'unk16';
+    case types.TREE_NODE:
+      obj.type = 'tree_node';
       break;
     case types.UNK17:
       obj.type = 'unk17';
@@ -217,7 +217,7 @@ function readFloatRect(buf) {
 function readString(buf) {
   let length = readInteger(buf);
   if (length <= 0) return '';
-  if (length > 1024) throw new Error('string is longer than 1024 ' + length + ', probably not valid uif file. offset: ' + buf.offset);
+  if (length > 4096) throw new Error('string is longer than 4096 ' + length + ', probably not valid uif file. offset: ' + buf.offset);
   let offset = buf.offset;
   if (offset + length > buf.buffer.length) {
     throw new Error('unexpected EOF reading string of length ' + length + ' at offset ' + offset);

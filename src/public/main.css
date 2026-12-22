@@ -175,6 +175,14 @@
   word-break: break-all;
 }
 
+.prop-checkbox {
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+  cursor: pointer;
+  accent-color: #0c9eff;
+}
+
 .sp-replacer {
   background-color: #2b2b2b;
   color: #fff;

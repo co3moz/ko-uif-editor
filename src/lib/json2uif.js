@@ -126,7 +126,7 @@ function base(data, depth, root, profile, encoding) {
           buildInteger(toInt(data.fontSize)),
           buildBuffer([color[2] | 0, color[1] | 0, color[0] | 0, color[3] | 0]),
           buildInteger(toInt(data.fontBold)),
-          buildString(data.fontItalic || '', encoding),
+          buildInteger(toInt(data.fontItalic)),
         ]);
       } else {
         extra = buildString('', encoding);
@@ -184,8 +184,10 @@ function resolveType(type) {
     case 'edit': return types.EDIT;
     case 'flash': return types.FLASH;
     case 'static': return types.STATIC;
-    case 'unk15': return types.UNK15;
-    case 'unk16': return types.UNK16;
+    case 'tree':
+    case 'unk15': return types.TREE;
+    case 'tree_node':
+    case 'unk16': return types.TREE_NODE;
     case 'unk17': return types.UNK17;
     default: throw new Error('invalid uif.json. unknown type! ' + type);
   }
@@ -239,8 +241,8 @@ function buildString(str, encoding) {
   let encoded = encoding === 'euc-kr'
     ? iconv.encode(text, 'cp949')
     : Buffer.from(text, 'ascii');
-  if (encoded.length > 1024) {
-    throw new Error('invalid uif.json. string is longer than 1024 (' + encoded.length + '), probably not valid uif file.');
+  if (encoded.length > 4096) {
+    throw new Error('invalid uif.json. string is longer than 4096 (' + encoded.length + '), probably not valid uif file.');
   }
   return Buffer.concat([buildInteger(encoded.length), encoded]);
 }
