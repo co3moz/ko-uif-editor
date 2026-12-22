@@ -252,7 +252,7 @@ function pruneEmptyOnes(data) {
   if (!data) return;
 
   for (let key of Object.keys(data)) {
-    if (data[key] == null || data[key] == '') {
+    if (data[key] == null || data[key] === '' || data[key] === 0) {
       delete data[key];
     }
   }

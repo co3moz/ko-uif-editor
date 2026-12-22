@@ -728,14 +728,22 @@ function treeClick(item) {
       </div>
     </div>`);
       } else if (pick.type == "text") {
+        let rawVal = access(uif, pick.key);
+        let strVal = rawVal == null ? "" : String(rawVal);
+        let wsWarnHtml =
+          pick.key == "text"
+            ? `<div class="ws-warning" style="display: ${
+                /^\s|\s$/.test(strVal) ? "block" : "none"
+              }">${formatEdgeWhitespaceHint(strVal)}</div>`
+            : "";
         lrows.push(`<div class="row" style="margin: 0">
       <div class="cell-5" style="line-height: 40px">${
         pick.caption || pick.key
       }</div>
       <div class="cell-7">
-        <input type="text" class="mt-1" value="${
-          access(uif, pick.key) || ""
-        }" ${pick.readonly ? " readonly" : ""} key="${pick.key}">
+        <input type="text" class="mt-1" value="${escapeHtmlAttr(strVal)}" ${
+          pick.readonly ? " readonly" : ""
+        } key="${pick.key}">${wsWarnHtml}
       </div>
     </div>`);
       } else if (pick.type == "color") {
@@ -806,6 +814,14 @@ function treeClick(item) {
         accessAndSet(picked.uif, key, isNaN(num) ? 0 : num);
       } else {
         accessAndSet(picked.uif, key, this.value);
+        if (key == "text") {
+          let $warn = $(this).siblings(".ws-warning");
+          if (/^\s|\s$/.test(this.value)) {
+            $warn.text(formatEdgeWhitespaceHint(this.value)).show();
+          } else {
+            $warn.hide();
+          }
+        }
       }
 
       UpdateAll(data);
@@ -1100,7 +1116,8 @@ async function UpdateView(obj, silent) {
       div._textDiv = textDiv;
       div.insertBefore(textDiv, div.firstChild);
     }
-    div._textDiv.innerText = obj.text || "";
+    div._textDiv.textContent = obj.text || "";
+    div._textDiv.style.whiteSpace = line === "single" ? "pre" : "break-spaces";
     div._textDiv.style.verticalAlign = vertical_align || "";
   }
 
@@ -1151,6 +1168,20 @@ async function BuildView(obj, token, silent) {
   }
 
   return div;
+}
+
+function escapeHtmlAttr(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function formatEdgeWhitespaceHint(str) {
+  if (!/^\s|\s$/.test(str)) return "";
+  let visible = str.replace(/ /g, "·").replace(/\t/g, "→");
+  return `Edge space: "${visible}"`;
 }
 
 function castToNumber(v) {
