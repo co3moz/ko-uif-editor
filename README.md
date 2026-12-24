@@ -12,7 +12,7 @@ Run directly inside a Knight Online client directory (read-only — never writes
 npx ko-uif-editor
 ```
 
-Then open `http://localhost:3000`.
+This starts the server on `http://localhost:3000` and opens it in your browser automatically.
 
 ### Examples
 
@@ -36,6 +36,7 @@ npx ko-uif-editor --glob "{ui,ui_us}/**/*.uif"
 | `-p, --port <port>` | Server port | `$PORT` or `3000` |
 | `-H, --host <host>` | Host address to bind | `0.0.0.0` |
 | `-g, --glob <pattern>` | Case-insensitive glob for `.uif` discovery | `**/*.uif` |
+| `--no-open` | Do not open the browser automatically | — |
 | `-v, --version` | Show version | — |
 | `-h, --help` | Show help | — |
 

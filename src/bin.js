@@ -20,6 +20,7 @@ Options:
   -p, --port <port>     Port to listen on (default: $PORT or 3000)
   -H, --host <host>     Host to bind (default: 0.0.0.0)
   -g, --glob <pattern>  Glob pattern for UIF files (default: **/*.uif)
+  --no-open             Do not open the browser automatically
   -v, --version         Show version
   -h, --help            Show help
 
@@ -38,6 +39,7 @@ function parseArgs(argv) {
     port: Number(process.env.PORT) || 3000,
     host: process.env.HOST || '0.0.0.0',
     glob: '**/*.uif',
+    open: true,
     help: false,
     version: false
   };
@@ -74,6 +76,8 @@ function parseArgs(argv) {
       const val = argv[++i];
       if (!val) throw new Error('Missing value for ' + arg);
       opts.glob = val;
+    } else if (arg === '--no-open') {
+      opts.open = false;
     } else if (arg.startsWith('-')) {
       throw new Error('Unknown option: ' + arg);
     } else if (!positionalDirSet) {
@@ -144,14 +148,26 @@ async function main() {
 
   const server = app.listen(opts.port, opts.host, () => {
     const displayHost = opts.host === '0.0.0.0' ? 'localhost' : opts.host;
+    const url = `http://${displayHost}:${opts.port}`;
     console.log(`${pkg.name} v${pkg.version} (readonly mode)`);
-    console.log(`URL:       http://${displayHost}:${opts.port}`);
+    console.log(`URL:       ${url}`);
     console.log(`Directory: ${opts.dir}`);
     if (opts.hd) {
       console.log(`HD dir:    ${opts.hd}`);
     }
     console.log(`UIF glob:  ${opts.glob} (${files.length} files found)`);
     console.log('Textures:  on-the-fly DXT -> PNG (no files written to client directory)');
+
+    if (opts.open) {
+      import('open')
+        .then((mod) => {
+          const open = mod.default || mod;
+          return open(url);
+        })
+        .catch((err) => {
+          console.warn('Could not open browser automatically:', err.message);
+        });
+    }
   });
 
   server.on('error', (err) => {

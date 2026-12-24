@@ -18,6 +18,7 @@
     "express": "^4.16.4",
     "iconv-lite": "^0.4.23",
     "ko-dxt-to-png": "^1.7.2",
-    "multer": "^1.4.1"
+    "multer": "^1.4.1",
+    "open": "^11.0.4"
   }
 }
