@@ -749,24 +749,49 @@
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
-  min-width: 0;
+  min-width: 140px;
   min-height: 0;
   position: relative;
 }
 
-.compare-panes {
+.view-panes:not(.comparing) .compare-pane,
+.view-panes:not(.comparing) .pane-resizer {
   display: none;
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 0;
 }
 
-.view-panes.comparing .compare-panes {
-  display: flex;
+.view-panes:not(.comparing) .primary-pane {
+  flex: 1 1 0 !important;
 }
 
-.compare-pane {
-  border-left: 2px solid #585b5d;
+.pane-resizer {
+  flex: 0 0 6px;
+  width: 6px;
+  cursor: col-resize;
+  background-color: #3c3f41;
+  border-left: 1px solid #585b5d;
+  border-right: 1px solid #585b5d;
+  position: relative;
+  z-index: 15;
+  user-select: none;
+  transition: background-color 0.12s ease;
+}
+
+.pane-resizer:hover,
+.pane-resizer.resizing {
+  background-color: #0c9eff;
+  border-color: #0c9eff;
+}
+
+.pane-resizer::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2px;
+  height: 28px;
+  transform: translate(-50%, -50%);
+  background-color: rgba(255, 255, 255, 0.35);
+  border-radius: 1px;
 }
 
 .pane-bar {

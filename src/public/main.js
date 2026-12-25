@@ -2394,12 +2394,10 @@ document.addEventListener("keydown", function (e) {
   }
 })();
 
-/* ---------- view-wrap zoom (scale) & drag-to-pan ---------- */
+/* ---------- view-wrap zoom (scale) & drag-to-pan (center-anchored camera) ---------- */
 const VIEW_SCALE_MIN = 0.25;
 const VIEW_SCALE_MAX = 10;
 const VIEW_SCALE_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8, 10];
-const DEFAULT_PAN_X = 12;
-const DEFAULT_PAN_Y = 12;
 
 const viewWrapEl = document.getElementById("view-wrap");
 const viewStageEl = document.getElementById("view-stage");
@@ -2407,8 +2405,8 @@ const viewZoomControlsEl = document.getElementById("view-zoom-controls");
 const viewScaleInput = document.getElementById("view-scale");
 
 let viewScale = 1;
-let viewPanX = DEFAULT_PAN_X;
-let viewPanY = DEFAULT_PAN_Y;
+let viewCamX = 0;
+let viewCamY = 0;
 
 function clampScale(val) {
   const num = Number(val);
@@ -2419,24 +2417,28 @@ function clampScale(val) {
 const supportsCssZoom =
   typeof CSS !== "undefined" && CSS.supports && CSS.supports("zoom", "2");
 
-function applyViewTransform() {
-  if (!viewStageEl) return;
-  if (supportsCssZoom && view) {
-    viewStageEl.style.transform = `translate(${viewPanX}px, ${viewPanY}px)`;
-    view.style.zoom = String(viewScale);
+function applyPaneTransform(wrapEl, stageEl, innerViewEl) {
+  if (!wrapEl || !stageEl) return;
+  const w = wrapEl.clientWidth || 0;
+  const h = wrapEl.clientHeight || 0;
+  const tx = w / 2 - viewCamX * viewScale;
+  const ty = h / 2 - viewCamY * viewScale;
+  if (supportsCssZoom && innerViewEl) {
+    stageEl.style.transform = `translate(${tx}px, ${ty}px)`;
+    innerViewEl.style.zoom = String(viewScale);
   } else {
-    viewStageEl.style.transform = `translate(${viewPanX}px, ${viewPanY}px) scale(${viewScale})`;
+    stageEl.style.transform = `translate(${tx}px, ${ty}px) scale(${viewScale})`;
   }
-  const compareStages = document.querySelectorAll(".compare-view-stage");
-  for (let i = 0; i < compareStages.length; i++) {
-    const stage = compareStages[i];
-    const cView = stage.querySelector(".compare-view");
-    if (supportsCssZoom && cView) {
-      stage.style.transform = `translate(${viewPanX}px, ${viewPanY}px)`;
-      cView.style.zoom = String(viewScale);
-    } else {
-      stage.style.transform = `translate(${viewPanX}px, ${viewPanY}px) scale(${viewScale})`;
-    }
+}
+
+function applyViewTransform() {
+  applyPaneTransform(viewWrapEl, viewStageEl, view);
+  const compareWraps = document.querySelectorAll(".compare-view-wrap");
+  for (let i = 0; i < compareWraps.length; i++) {
+    const wrap = compareWraps[i];
+    const stage = wrap.querySelector(".compare-view-stage");
+    const cView = wrap.querySelector(".compare-view");
+    applyPaneTransform(wrap, stage, cView);
   }
   if (viewScaleInput && document.activeElement !== viewScaleInput) {
     viewScaleInput.value = String(viewScale);
@@ -2448,12 +2450,12 @@ function setViewScale(nextScale, pivotClientX, pivotClientY, pivotEl) {
   const targetWrap = pivotEl || viewWrapEl;
   if (targetWrap && pivotClientX != null && pivotClientY != null) {
     const rect = targetWrap.getBoundingClientRect();
-    const mouseX = pivotClientX - rect.left;
-    const mouseY = pivotClientY - rect.top;
-    const worldX = (mouseX - viewPanX) / viewScale;
-    const worldY = (mouseY - viewPanY) / viewScale;
-    viewPanX = mouseX - worldX * clamped;
-    viewPanY = mouseY - worldY * clamped;
+    const relX = pivotClientX - rect.left - rect.width / 2;
+    const relY = pivotClientY - rect.top - rect.height / 2;
+    const worldX = viewCamX + relX / viewScale;
+    const worldY = viewCamY + relY / viewScale;
+    viewCamX = worldX - relX / clamped;
+    viewCamY = worldY - relY / clamped;
   }
   viewScale = clamped;
   localStorage.setItem("uif_view_scale", String(viewScale));
@@ -2467,8 +2469,8 @@ function attachPanZoomToWrap(wrapEl) {
   let suppressNextClick = false;
   let startX = 0;
   let startY = 0;
-  let startPanX = 0;
-  let startPanY = 0;
+  let startCamX = 0;
+  let startCamY = 0;
 
   wrapEl.addEventListener("mousedown", function (e) {
     if (e.button !== 0 && e.button !== 1) return;
@@ -2482,8 +2484,8 @@ function attachPanZoomToWrap(wrapEl) {
     didDrag = false;
     startX = e.clientX;
     startY = e.clientY;
-    startPanX = viewPanX;
-    startPanY = viewPanY;
+    startCamX = viewCamX;
+    startCamY = viewCamY;
   });
 
   window.addEventListener("mousemove", function (e) {
@@ -2497,8 +2499,8 @@ function attachPanZoomToWrap(wrapEl) {
     }
 
     if (didDrag) {
-      viewPanX = startPanX + dx;
-      viewPanY = startPanY + dy;
+      viewCamX = startCamX - dx / viewScale;
+      viewCamY = startCamY - dy / viewScale;
       applyViewTransform();
     }
   });
@@ -2543,16 +2545,28 @@ function attachPanZoomToWrap(wrapEl) {
   );
 }
 
+function getDefaultCameraCenter() {
+  if (window.data && (castToNumber(window.data.width) > 0 || castToNumber(window.data.height) > 0)) {
+    return {
+      x: castToNumber(window.data.width) / 2,
+      y: castToNumber(window.data.height) / 2,
+    };
+  }
+  return { x: 0, y: 0 };
+}
+
 function resetViewPan() {
-  viewPanX = DEFAULT_PAN_X;
-  viewPanY = DEFAULT_PAN_Y;
+  const center = getDefaultCameraCenter();
+  viewCamX = center.x;
+  viewCamY = center.y;
   applyViewTransform();
 }
 
 function resetViewZoomAndPan() {
   viewScale = 1;
-  viewPanX = DEFAULT_PAN_X;
-  viewPanY = DEFAULT_PAN_Y;
+  const center = getDefaultCameraCenter();
+  viewCamX = center.x;
+  viewCamY = center.y;
   localStorage.setItem("uif_view_scale", "1");
   applyViewTransform();
   if (viewScaleInput) {
@@ -2573,6 +2587,14 @@ function resetViewZoomAndPan() {
   applyViewTransform();
 
   attachPanZoomToWrap(viewWrapEl);
+
+  window.addEventListener("resize", applyViewTransform);
+  if (typeof ResizeObserver !== "undefined") {
+    const panesContainer = document.getElementById("view-panes");
+    if (panesContainer) {
+      new ResizeObserver(() => applyViewTransform()).observe(panesContainer);
+    }
+  }
 
   $(".zoom-in").on("click", function () {
     const rect = viewWrapEl.getBoundingClientRect();
@@ -2993,10 +3015,12 @@ const compareJsonCache = new Map();
 const COMPARE_CACHE_LIMIT = 200;
 
 const viewPanesEl = document.getElementById("view-panes");
+const primaryPaneEl = viewPanesEl
+  ? viewPanesEl.querySelector(".primary-pane")
+  : null;
 const primaryPaneBarEl = document.getElementById("primary-pane-bar");
 const primaryClientBadgeEl = document.getElementById("primary-client-badge");
 const primaryPaneFileEl = document.getElementById("primary-pane-file");
-const comparePanesEl = document.getElementById("compare-panes");
 
 function normalizeUifStemClient(filePath) {
   const norm = String(filePath || "").replace(/\\/g, "/");
@@ -3088,11 +3112,83 @@ function updateCompareVisibility() {
   applyViewTransform();
 }
 
+function resetAllPaneWidths() {
+  if (!viewPanesEl) return;
+  const panes = viewPanesEl.querySelectorAll(".view-pane");
+  for (let i = 0; i < panes.length; i++) {
+    panes[i].style.flex = "1 1 0";
+  }
+  applyViewTransform();
+}
+
+function createPaneResizer(leftPane, rightPane) {
+  const resizer = document.createElement("div");
+  resizer.className = "pane-resizer";
+  resizer.title = "Drag to resize panes (double-click to reset equal widths)";
+
+  const MIN_PANE_WIDTH = 140;
+  let dragging = false;
+  let startX = 0;
+  let startLeftW = 0;
+  let startRightW = 0;
+  let pairW = 0;
+
+  resizer.addEventListener("mousedown", function (e) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    dragging = true;
+    startX = e.clientX;
+    resizer.classList.add("resizing");
+    document.body.style.cursor = "col-resize";
+
+    // Snapshot all current pane widths so only leftPane and rightPane change
+    const allPanes = viewPanesEl.querySelectorAll(".view-pane");
+    const widths = Array.from(allPanes).map(
+      (p) => p.getBoundingClientRect().width
+    );
+    allPanes.forEach((p, idx) => {
+      p.style.flex = `${Math.max(MIN_PANE_WIDTH, widths[idx])} 1 0`;
+    });
+
+    startLeftW = leftPane.getBoundingClientRect().width;
+    startRightW = rightPane.getBoundingClientRect().width;
+    pairW = startLeftW + startRightW;
+  });
+
+  window.addEventListener("mousemove", function (e) {
+    if (!dragging) return;
+    const dx = e.clientX - startX;
+    const minW = Math.min(MIN_PANE_WIDTH, pairW / 2);
+    const nextLeft = Math.max(minW, Math.min(pairW - minW, startLeftW + dx));
+    const nextRight = pairW - nextLeft;
+    leftPane.style.flex = `${nextLeft} 1 0`;
+    rightPane.style.flex = `${nextRight} 1 0`;
+    applyViewTransform();
+  });
+
+  window.addEventListener("mouseup", function () {
+    if (!dragging) return;
+    dragging = false;
+    resizer.classList.remove("resizing");
+    document.body.style.cursor = "";
+    applyViewTransform();
+  });
+
+  resizer.addEventListener("dblclick", function () {
+    resetAllPaneWidths();
+  });
+
+  return resizer;
+}
+
 function initCompareClients(clients) {
   allClients = clients;
   comparePanes = [];
-  if (!comparePanesEl) return;
-  comparePanesEl.innerHTML = "";
+  if (!viewPanesEl) return;
+  $(viewPanesEl).find(".compare-pane, .pane-resizer").remove();
+  if (primaryPaneEl) {
+    primaryPaneEl.style.flex = "1 1 0";
+  }
 
   if (clients.length < 2) {
     compareEnabled = false;
@@ -3110,10 +3206,13 @@ function initCompareClients(clients) {
   $uifCompare.prop("checked", compareEnabled);
   $uifCompareWrap.css("display", "inline-flex");
 
+  let prevPaneEl = primaryPaneEl;
+
   for (let i = 1; i < clients.length; i++) {
     const client = clients[i];
     const paneEl = document.createElement("div");
     paneEl.className = "view-pane compare-pane";
+    paneEl.style.flex = "1 1 0";
     paneEl.setAttribute("data-client-id", String(client.id));
 
     const barEl = document.createElement("div");
@@ -3175,7 +3274,12 @@ function initCompareClients(clients) {
 
     paneEl.appendChild(barEl);
     paneEl.appendChild(wrapEl);
-    comparePanesEl.appendChild(paneEl);
+
+    if (prevPaneEl) {
+      viewPanesEl.appendChild(createPaneResizer(prevPaneEl, paneEl));
+    }
+    viewPanesEl.appendChild(paneEl);
+    prevPaneEl = paneEl;
 
     attachPanZoomToWrap(wrapEl);
 
