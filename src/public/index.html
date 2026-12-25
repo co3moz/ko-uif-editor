@@ -63,6 +63,15 @@
       </ul>
       <div class="app-bar-container ml-auto">
         <label
+          id="uif-compare-wrap"
+          class="euckr-toggle"
+          style="display: none"
+          title="Toggle side-by-side multi-client comparison panes"
+        >
+          <input type="checkbox" id="uif-compare" checked />
+          <span>Compare</span>
+        </label>
+        <label
           class="euckr-toggle"
           title="Show/hide element outlines and movable/click overlays"
         >
@@ -166,46 +175,55 @@
                 ← / →
               </span>
             </div>
-            <div id="view-wrap">
-              <div id="view-stage">
-                <div id="view"></div>
+            <div id="view-panes" class="view-panes">
+              <div class="view-pane primary-pane" data-client-id="0">
+                <div id="primary-pane-bar" class="pane-bar" style="display: none">
+                  <span id="primary-client-badge" class="pane-badge primary">Client 1</span>
+                  <span id="primary-pane-file" class="pane-file"></span>
+                </div>
+                <div id="view-wrap">
+                  <div id="view-stage">
+                    <div id="view"></div>
+                  </div>
+                  <div id="view-zoom-controls" class="view-zoom-controls">
+                    <button
+                      type="button"
+                      class="button small secondary zoom-out"
+                      title="Zoom out"
+                    >
+                      −
+                    </button>
+                    <label class="zoom-scale-label" title="Viewport scale (mouse wheel to zoom, drag to pan)">
+                      <span>Scale</span>
+                      <input
+                        id="view-scale"
+                        class="view-scale-input"
+                        type="number"
+                        min="0.25"
+                        max="10"
+                        step="0.25"
+                        value="1"
+                      />
+                      <span>x</span>
+                    </label>
+                    <button
+                      type="button"
+                      class="button small secondary zoom-in"
+                      title="Zoom in"
+                    >
+                      +
+                    </button>
+                    <button
+                      type="button"
+                      class="button small secondary zoom-reset"
+                      title="Reset zoom and position (1x)"
+                    >
+                      1:1
+                    </button>
+                  </div>
+                </div>
               </div>
-              <div id="view-zoom-controls" class="view-zoom-controls">
-                <button
-                  type="button"
-                  class="button small secondary zoom-out"
-                  title="Zoom out"
-                >
-                  −
-                </button>
-                <label class="zoom-scale-label" title="Viewport scale (mouse wheel to zoom, drag to pan)">
-                  <span>Scale</span>
-                  <input
-                    id="view-scale"
-                    class="view-scale-input"
-                    type="number"
-                    min="0.25"
-                    max="10"
-                    step="0.25"
-                    value="1"
-                  />
-                  <span>x</span>
-                </label>
-                <button
-                  type="button"
-                  class="button small secondary zoom-in"
-                  title="Zoom in"
-                >
-                  +
-                </button>
-                <button
-                  type="button"
-                  class="button small secondary zoom-reset"
-                  title="Reset zoom and position (1x)"
-                >
-                  1:1
-                </button>
-              </div>
+              <div id="compare-panes" class="compare-panes"></div>
             </div>
           </div>
         </div>
@@ -289,6 +307,39 @@
             </div>
           </div>
         </div>
+      </div>
+    </div>
+
+    <div id="diff-modal" class="crop-modal">
+      <div class="crop-modal-dialog diff-modal-dialog">
+        <div class="crop-modal-header">
+          <div class="crop-modal-title">
+            <span class="mif-flow-branch"></span>
+            <span>UIF Diff</span>
+            <span id="diff-modal-meta" class="crop-tex-meta"></span>
+          </div>
+          <div class="crop-modal-toolbar">
+            <span id="diff-summary-badges" class="diff-summary-badges"></span>
+            <button type="button" class="button small secondary diff-modal-close" title="Close (Esc)">✕</button>
+          </div>
+        </div>
+        <div class="diff-toolbar">
+          <div class="diff-filter-group" id="diff-kind-filters">
+            <button type="button" class="button small primary" data-kind="all">All</button>
+            <button type="button" class="button small secondary" data-kind="changed">Changed</button>
+            <button type="button" class="button small secondary" data-kind="added">Added</button>
+            <button type="button" class="button small secondary" data-kind="removed">Removed</button>
+          </div>
+          <select id="diff-cat-filter" class="diff-cat-select" title="Filter by property category">
+            <option value="all">All fields</option>
+            <option value="layout">Layout (x/y/w/h/mov/click)</option>
+            <option value="text">Text &amp; Font</option>
+            <option value="texture">Texture &amp; Crop</option>
+            <option value="other">Style &amp; Other</option>
+          </select>
+          <input id="diff-search" class="diff-search" type="text" placeholder="Filter by widget or property..." autocomplete="off" />
+        </div>
+        <div id="diff-list" class="diff-list"></div>
       </div>
     </div>
 

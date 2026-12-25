@@ -13,11 +13,54 @@ const {
   sanitizeRelativeSegments
 } = require('./lib/resourceServer');
 
+function buildClientLabels(rawClients) {
+  const items = rawClients.map((entry, index) => {
+    if (typeof entry === 'string') {
+      const dir = path.resolve(entry);
+      return { id: index, dir, label: path.basename(dir) || `client-${index + 1}` };
+    }
+    const dir = path.resolve(entry.dir);
+    const label = entry.label || path.basename(dir) || `client-${index + 1}`;
+    return { id: index, dir, label };
+  });
+
+  const labelCounts = new Map();
+  for (const item of items) {
+    const key = item.label.toLowerCase();
+    labelCounts.set(key, (labelCounts.get(key) || 0) + 1);
+  }
+
+  for (const item of items) {
+    if (labelCounts.get(item.label.toLowerCase()) > 1) {
+      const parentName = path.basename(path.dirname(item.dir));
+      item.label = parentName
+        ? `${parentName}/${item.label}`
+        : `${item.label} #${item.id + 1}`;
+    }
+  }
+
+  // Final disambiguation if parent/base also collided
+  const seen = new Map();
+  for (const item of items) {
+    const key = item.label.toLowerCase();
+    const count = (seen.get(key) || 0) + 1;
+    seen.set(key, count);
+    if (count > 1) {
+      item.label = `${item.label} #${count}`;
+    }
+  }
+
+  return items;
+}
+
 function createApp(options) {
   const opts = options || {};
-  const resourceDir = path.resolve(
-    opts.resourceDir || path.resolve(__dirname, '../resource')
-  );
+  const rawClients =
+    Array.isArray(opts.clients) && opts.clients.length > 0
+      ? opts.clients
+      : [opts.resourceDir || path.resolve(__dirname, '../resource')];
+  const clients = buildClientLabels(rawClients);
+  const primaryDir = clients[0].dir;
   const hdDir = opts.hdDir ? path.resolve(opts.hdDir) : null;
   const uifGlob = opts.uifGlob || '**/*.uif';
   const readonly = !!opts.readonly;
@@ -27,7 +70,14 @@ function createApp(options) {
   app.set('etag', false);
 
   app.use(express.static(path.resolve(__dirname, './public'), { etag: false }));
-  app.use('/resource', createResourceMiddleware(resourceDir, { hdDir }));
+
+  const clientMiddlewares = clients.map((client) =>
+    createResourceMiddleware(client.dir, { hdDir })
+  );
+  for (let i = 0; i < clients.length; i++) {
+    app.use('/client/' + i + '/resource', clientMiddlewares[i]);
+  }
+  app.use('/resource', clientMiddlewares[0]);
 
   const uifUpload = multer({
     storage: multer.memoryStorage(),
@@ -94,12 +144,23 @@ function createApp(options) {
 
   app.get('/uif-list', async (req, res) => {
     try {
-      const files = await scanUifFiles(resourceDir, uifGlob);
+      const clientLists = await Promise.all(
+        clients.map(async (client) => ({
+          id: client.id,
+          label: client.label,
+          dir: client.dir,
+          files: await scanUifFiles(client.dir, uifGlob)
+        }))
+      );
+      const primaryFiles = clientLists[0] ? clientLists[0].files : [];
+      const anyAvailable = clientLists.some((c) => c.files.length > 0);
+
       res.send({
-        available: files.length > 0,
+        available: anyAvailable,
         readonly,
         hdAvailable: !!hdDir,
-        files
+        files: primaryFiles,
+        clients: clientLists
       });
     } catch (err) {
       res.status(500).send({
@@ -110,7 +171,18 @@ function createApp(options) {
     }
   });
 
-  async function handleUifJsonRequest(rawFile, req, res) {
+  async function handleUifJsonRequest(rawFile, clientIdxRaw, req, res) {
+    let clientIdx = 0;
+    if (clientIdxRaw !== undefined && clientIdxRaw !== '') {
+      const parsedIdx = Number(clientIdxRaw);
+      if (!Number.isInteger(parsedIdx) || parsedIdx < 0 || parsedIdx >= clients.length) {
+        res.status(400);
+        return res.send({ err: 'invalid client index' });
+      }
+      clientIdx = parsedIdx;
+    }
+
+    const targetDir = clients[clientIdx].dir;
     const segments = sanitizeRelativeSegments(rawFile || '');
     if (!segments || !segments[segments.length - 1].toLowerCase().endsWith('.uif')) {
       res.status(400);
@@ -118,9 +190,9 @@ function createApp(options) {
     }
 
     try {
-      let match = await resolveFileCaseInsensitive(resourceDir, segments);
+      let match = await resolveFileCaseInsensitive(targetDir, segments);
       if (!match && segments.length === 1) {
-        match = await resolveFileCaseInsensitive(resourceDir, ['uif', segments[0]]);
+        match = await resolveFileCaseInsensitive(targetDir, ['uif', segments[0]]);
       }
 
       if (!match) {
@@ -133,7 +205,14 @@ function createApp(options) {
       const begin = process.hrtime();
       const json = uif2json(buffer, { encoding });
       const time = process.hrtime(begin).reduce((n, x, i) => i == 0 ? x * 1000 : n + x / 1e6, 0);
-      console.log('uif-json request (%s, %s). took: %sms size: %d', segments.join('/'), encoding, time, buffer.length);
+      console.log(
+        'uif-json request (client=%d, %s, %s). took: %sms size: %d',
+        clientIdx,
+        segments.join('/'),
+        encoding,
+        time,
+        buffer.length
+      );
       res.send(json);
     } catch (err) {
       res.status(400);
@@ -142,11 +221,15 @@ function createApp(options) {
   }
 
   app.get('/uif-json', (req, res) => {
-    handleUifJsonRequest(req.query.file, req, res);
+    handleUifJsonRequest(req.query.file, req.query.client, req, res);
   });
 
   app.get('/uif-json/:name', (req, res) => {
-    handleUifJsonRequest(req.params.name, req, res);
+    handleUifJsonRequest(req.params.name, req.query.client, req, res);
+  });
+
+  app.get('/client/:clientId/uif-json', (req, res) => {
+    handleUifJsonRequest(req.query.file, req.params.clientId, req, res);
   });
 
   return app;
@@ -161,4 +244,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createApp };
+module.exports = { createApp, buildClientLabels };

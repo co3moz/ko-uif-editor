@@ -325,6 +325,7 @@ $("li.close").on("click", function () {
     renderToken++;
     clearAllAnimTimers();
     clearSelectionOverlays();
+    clearComparePanesContent();
     lastUploadedFile = null;
     resetUifBrowserSelection();
     window.data = null;
@@ -357,6 +358,7 @@ $(".discard").on("click", function () {
   renderToken++;
   clearAllAnimTimers();
   clearSelectionOverlays();
+  clearComparePanesContent();
   lastUploadedFile = null;
   resetUifBrowserSelection();
   window.data = null;
@@ -521,6 +523,7 @@ async function render(data, file, options) {
   view.innerHTML = "";
   view.appendChild(div);
   resetViewPan();
+  syncComparePanesForPrimary(file);
 
   if (!silent) {
     loading(100);
@@ -1197,6 +1200,7 @@ function treeClick(item) {
       syncBitControlsForKey(key, next);
       await UpdateAll(data);
       renderSelectionOverlays(picked.uif);
+      refreshAllCompareDiffs();
       changed = true;
     });
 
@@ -1252,6 +1256,7 @@ function treeClick(item) {
 
       await UpdateAll(data);
       renderSelectionOverlays(picked.uif);
+      refreshAllCompareDiffs();
       if (picked.uif.type == "image") {
         let info = formatCropPixelsInfo(picked.uif);
         let $info = $(".controls .crop-px-info");
@@ -1511,7 +1516,7 @@ function setupButtonStates(btnObj) {
   };
 }
 
-async function UpdateView(obj, silent) {
+async function UpdateView(obj, silent, resourceBase) {
   let div = obj.div;
 
   // div.setAttribute('data-role', 'hint');
@@ -1541,7 +1546,7 @@ async function UpdateView(obj, silent) {
   }
 
   if (obj.type == "image") {
-    await fillWithImageTexture(div, obj, silent);
+    await fillWithImageTexture(div, obj, silent, resourceBase);
   }
 
   if (obj.type == "string") {
@@ -1614,37 +1619,41 @@ async function UpdateView(obj, silent) {
   }
 }
 
-async function UpdateAll(obj) {
+async function UpdateAll(obj, resourceBase) {
   if (obj.div) {
-    await UpdateView(obj);
+    await UpdateView(obj, true, resourceBase);
   }
 
   if (obj.children) {
     for (let child of obj.children) {
-      await UpdateAll(child);
+      await UpdateAll(child, resourceBase);
     }
   }
 }
 
-async function BuildView(obj, token, silent) {
-  if (token != null && token !== renderToken) return null;
+async function BuildView(obj, token, silent, resourceBase) {
+  const isCancelled = () =>
+    typeof token === "function"
+      ? token()
+      : token != null && token !== renderToken;
+  if (isCancelled()) return null;
 
   let div = document.createElement("div");
   div.uif = obj;
   obj.div = div;
-  window.loaded++;
   if (!silent) {
+    window.loaded++;
     loading((window.loaded / window.total) * 89 + 5);
   }
 
-  await UpdateView(obj, silent);
-  if (token != null && token !== renderToken) return null;
+  await UpdateView(obj, silent, resourceBase);
+  if (isCancelled()) return null;
 
   if (obj.children) {
     for (let child of obj.children) {
-      if (token != null && token !== renderToken) return null;
+      if (isCancelled()) return null;
       child.father = obj;
-      let childDom = await BuildView(child, token, silent);
+      let childDom = await BuildView(child, token, silent, resourceBase);
       if (childDom) {
         div.appendChild(childDom);
       }
@@ -1725,7 +1734,7 @@ function accessAndSet(obj, key, value) {
   return (obj[setKey] = value);
 }
 
-async function fillWithImageTexture(div, image, silent) {
+async function fillWithImageTexture(div, image, silent, resourceBase) {
   if (!image) {
     div.style.backgroundImage = "url(noimage.png)";
     div.style.backgroundSize = undefined;
@@ -1737,7 +1746,7 @@ async function fillWithImageTexture(div, image, silent) {
   if (!silent) {
     loading(undefined, image.texture);
   }
-  let imgData = await getImage(image.texture);
+  let imgData = await getImage(image.texture, resourceBase);
   div.style.opacity = 1;
 
   if (imgData.noimage) {
@@ -1767,11 +1776,11 @@ async function fillWithImageTexture(div, image, silent) {
     let du = cropR - cropL;
     let dv = cropB - cropT;
 
-    if (resourceBlob[image.texture]) {
+    if (!resourceBase && resourceBlob[image.texture]) {
       div.style.backgroundImage = 'url("' + resourceBlob[image.texture] + '")';
     } else {
       div.style.backgroundImage =
-        'url("' + buildTextureResourceUrl(image.texture) + '")';
+        'url("' + buildTextureResourceUrl(image.texture, resourceBase) + '")';
     }
 
     div.style.backgroundRepeat = "no-repeat";
@@ -1795,16 +1804,17 @@ async function fillWithImageTexture(div, image, silent) {
   // }
 }
 
-function buildTextureResourceUrl(texturePath) {
+function buildTextureResourceUrl(texturePath, resourceBase) {
   let clean = texturePath
     .replace(/\\/g, "/")
     .replace(/^\/+/, "")
     .replace(/\.[^.]+$/, ".png");
-  return "/resource/" + clean + (isHdEnabled() ? "?hd=1" : "");
+  let base = (resourceBase || "/resource").replace(/\/+$/, "");
+  return base + "/" + clean + (isHdEnabled() ? "?hd=1" : "");
 }
 
 let _imageCache = {};
-function getImage(img) {
+function getImage(img, resourceBase) {
   if (!img) {
     return new Promise(async (resolve) => {
       let noimage = await getImage("/noimage.png");
@@ -1812,7 +1822,7 @@ function getImage(img) {
     });
   }
 
-  if (resourceBlob[img]) {
+  if (!resourceBase && resourceBlob[img]) {
     return new Promise((resolve) => {
       let imgDom = document.createElement("img");
       imgDom.src = resourceBlob[img];
@@ -1823,7 +1833,7 @@ function getImage(img) {
   }
 
   const isBuiltIn = img === "/noimage.png";
-  const url = isBuiltIn ? img : buildTextureResourceUrl(img);
+  const url = isBuiltIn ? img : buildTextureResourceUrl(img, resourceBase);
 
   if (_imageCache[url]) {
     return _imageCache[url];
@@ -1838,7 +1848,9 @@ function getImage(img) {
     };
 
     imgDom.onerror = async function () {
-      Metro.toast.create("Missing texture: " + img, null, 5000, "warning");
+      if (!resourceBase) {
+        Metro.toast.create("Missing texture: " + img, null, 5000, "warning");
+      }
       let noimage = await getImage("/noimage.png");
       _imageCache[url] = { noimage: true, blank: false, image: noimage.image };
       resolve({ noimage: true, blank: false, image: noimage });
@@ -1971,6 +1983,7 @@ document.body.ondrop = function dropHandler(ev) {
 function fileDrop() {
   clearAllAnimTimers();
   clearSelectionOverlays();
+  clearComparePanesContent();
   window.data = null;
   window.selectedFile = null;
 
@@ -2014,6 +2027,8 @@ const $uifCounter = $("#uif-counter");
 const $uifStatus = $("#uif-status");
 const $uifEucKr = $("#uif-euckr");
 const $uifOutlines = $("#uif-outlines");
+const $uifCompareWrap = $("#uif-compare-wrap");
+const $uifCompare = $("#uif-compare");
 const $uifHdWrap = $("#uif-hd-wrap");
 const $uifHd = $("#uif-hd");
 let hdAvailable = false;
@@ -2026,6 +2041,7 @@ if (localStorage.getItem("uif_outlines") === "false") {
 $uifOutlines.on("change", function () {
   localStorage.setItem("uif_outlines", this.checked ? "true" : "false");
   $(view).toggleClass("no-outlines", !this.checked);
+  $(".compare-view").toggleClass("no-outlines", !this.checked);
   this.blur();
 });
 
@@ -2039,6 +2055,7 @@ $uifHd.on("change", async function () {
   if (window.data) {
     await UpdateAll(window.data);
   }
+  await refreshComparePaneTextures();
 });
 
 if (localStorage.getItem("uif_euckr") === "true") {
@@ -2330,7 +2347,8 @@ document.addEventListener("keydown", function (e) {
   if (
     $(".dialog.open").length ||
     $(".window").length ||
-    $("#crop-helper-modal.open").length
+    $("#crop-helper-modal.open").length ||
+    $("#diff-modal.open").length
   ) {
     return;
   }
@@ -2357,6 +2375,10 @@ document.addEventListener("keydown", function (e) {
         $uifHd.prop("checked", true);
       }
       $uifHdWrap.css("display", "inline-flex");
+    }
+
+    if (Array.isArray(body.clients) && body.clients.length >= 2) {
+      initCompareClients(body.clients);
     }
 
     if (!body.available) {
@@ -2405,15 +2427,27 @@ function applyViewTransform() {
   } else {
     viewStageEl.style.transform = `translate(${viewPanX}px, ${viewPanY}px) scale(${viewScale})`;
   }
+  const compareStages = document.querySelectorAll(".compare-view-stage");
+  for (let i = 0; i < compareStages.length; i++) {
+    const stage = compareStages[i];
+    const cView = stage.querySelector(".compare-view");
+    if (supportsCssZoom && cView) {
+      stage.style.transform = `translate(${viewPanX}px, ${viewPanY}px)`;
+      cView.style.zoom = String(viewScale);
+    } else {
+      stage.style.transform = `translate(${viewPanX}px, ${viewPanY}px) scale(${viewScale})`;
+    }
+  }
   if (viewScaleInput && document.activeElement !== viewScaleInput) {
     viewScaleInput.value = String(viewScale);
   }
 }
 
-function setViewScale(nextScale, pivotClientX, pivotClientY) {
+function setViewScale(nextScale, pivotClientX, pivotClientY, pivotEl) {
   const clamped = clampScale(nextScale);
-  if (viewWrapEl && pivotClientX != null && pivotClientY != null) {
-    const rect = viewWrapEl.getBoundingClientRect();
+  const targetWrap = pivotEl || viewWrapEl;
+  if (targetWrap && pivotClientX != null && pivotClientY != null) {
+    const rect = targetWrap.getBoundingClientRect();
     const mouseX = pivotClientX - rect.left;
     const mouseY = pivotClientY - rect.top;
     const worldX = (mouseX - viewPanX) / viewScale;
@@ -2424,6 +2458,89 @@ function setViewScale(nextScale, pivotClientX, pivotClientY) {
   viewScale = clamped;
   localStorage.setItem("uif_view_scale", String(viewScale));
   applyViewTransform();
+}
+
+function attachPanZoomToWrap(wrapEl) {
+  if (!wrapEl) return;
+  let isDragging = false;
+  let didDrag = false;
+  let suppressNextClick = false;
+  let startX = 0;
+  let startY = 0;
+  let startPanX = 0;
+  let startPanY = 0;
+
+  wrapEl.addEventListener("mousedown", function (e) {
+    if (e.button !== 0 && e.button !== 1) return;
+    if (viewZoomControlsEl && viewZoomControlsEl.contains(e.target)) return;
+
+    if (e.button === 1) {
+      e.preventDefault();
+    }
+
+    isDragging = true;
+    didDrag = false;
+    startX = e.clientX;
+    startY = e.clientY;
+    startPanX = viewPanX;
+    startPanY = viewPanY;
+  });
+
+  window.addEventListener("mousemove", function (e) {
+    if (!isDragging) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+
+    if (!didDrag && Math.hypot(dx, dy) > 4) {
+      didDrag = true;
+      wrapEl.classList.add("dragging");
+    }
+
+    if (didDrag) {
+      viewPanX = startPanX + dx;
+      viewPanY = startPanY + dy;
+      applyViewTransform();
+    }
+  });
+
+  window.addEventListener("mouseup", function () {
+    if (!isDragging) return;
+    isDragging = false;
+    wrapEl.classList.remove("dragging");
+    if (didDrag) {
+      suppressNextClick = true;
+      setTimeout(() => {
+        suppressNextClick = false;
+      }, 0);
+    }
+  });
+
+  wrapEl.addEventListener(
+    "click",
+    function (e) {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    },
+    true
+  );
+
+  wrapEl.addEventListener("dragstart", function (e) {
+    e.preventDefault();
+  });
+
+  wrapEl.addEventListener(
+    "wheel",
+    function (e) {
+      if (viewZoomControlsEl && viewZoomControlsEl.contains(e.target)) return;
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      setViewScale(viewScale * factor, e.clientX, e.clientY, wrapEl);
+    },
+    { passive: false }
+  );
 }
 
 function resetViewPan() {
@@ -2455,85 +2572,7 @@ function resetViewZoomAndPan() {
   }
   applyViewTransform();
 
-  let isDragging = false;
-  let didDrag = false;
-  let suppressNextClick = false;
-  let startX = 0;
-  let startY = 0;
-  let startPanX = 0;
-  let startPanY = 0;
-
-  viewWrapEl.addEventListener("mousedown", function (e) {
-    if (e.button !== 0 && e.button !== 1) return;
-    if (viewZoomControlsEl && viewZoomControlsEl.contains(e.target)) return;
-
-    if (e.button === 1) {
-      e.preventDefault();
-    }
-
-    isDragging = true;
-    didDrag = false;
-    startX = e.clientX;
-    startY = e.clientY;
-    startPanX = viewPanX;
-    startPanY = viewPanY;
-  });
-
-  window.addEventListener("mousemove", function (e) {
-    if (!isDragging) return;
-    const dx = e.clientX - startX;
-    const dy = e.clientY - startY;
-
-    if (!didDrag && Math.hypot(dx, dy) > 4) {
-      didDrag = true;
-      viewWrapEl.classList.add("dragging");
-    }
-
-    if (didDrag) {
-      viewPanX = startPanX + dx;
-      viewPanY = startPanY + dy;
-      applyViewTransform();
-    }
-  });
-
-  window.addEventListener("mouseup", function () {
-    if (!isDragging) return;
-    isDragging = false;
-    viewWrapEl.classList.remove("dragging");
-    if (didDrag) {
-      suppressNextClick = true;
-      setTimeout(() => {
-        suppressNextClick = false;
-      }, 0);
-    }
-  });
-
-  viewWrapEl.addEventListener(
-    "click",
-    function (e) {
-      if (suppressNextClick) {
-        suppressNextClick = false;
-        e.stopPropagation();
-        e.preventDefault();
-      }
-    },
-    true
-  );
-
-  viewWrapEl.addEventListener("dragstart", function (e) {
-    e.preventDefault();
-  });
-
-  viewWrapEl.addEventListener(
-    "wheel",
-    function (e) {
-      if (viewZoomControlsEl && viewZoomControlsEl.contains(e.target)) return;
-      e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-      setViewScale(viewScale * factor, e.clientX, e.clientY);
-    },
-    { passive: false }
-  );
+  attachPanZoomToWrap(viewWrapEl);
 
   $(".zoom-in").on("click", function () {
     const rect = viewWrapEl.getBoundingClientRect();
@@ -2901,6 +2940,7 @@ function resetViewZoomAndPan() {
 
     await UpdateAll(window.data);
     renderSelectionOverlays(targetUif);
+    refreshAllCompareDiffs();
     const info = formatCropPixelsInfo(targetUif);
     if (info) {
       $(".controls .crop-px-info").text(info).show();
@@ -2944,3 +2984,840 @@ function resetViewZoomAndPan() {
     updateCropUi();
   });
 })();
+
+/* ---------- Multi-client Compare, Smart UIF Matching & Structured Diff ---------- */
+let allClients = [];
+let comparePanes = [];
+let compareEnabled = false;
+const compareJsonCache = new Map();
+const COMPARE_CACHE_LIMIT = 200;
+
+const viewPanesEl = document.getElementById("view-panes");
+const primaryPaneBarEl = document.getElementById("primary-pane-bar");
+const primaryClientBadgeEl = document.getElementById("primary-client-badge");
+const primaryPaneFileEl = document.getElementById("primary-pane-file");
+const comparePanesEl = document.getElementById("compare-panes");
+
+function normalizeUifStemClient(filePath) {
+  const norm = String(filePath || "").replace(/\\/g, "/");
+  const base = norm.includes("/") ? norm.slice(norm.lastIndexOf("/") + 1) : norm;
+  let stem = base.replace(/\.uif$/i, "").toLowerCase();
+  stem = stem.replace(/^\d+_/, "");
+  stem = stem.replace(/_(us|en|tr|jp|kr|ch|tw|cn|de|fr)$/i, "");
+  return stem;
+}
+
+function looseUifStemClient(filePath) {
+  return normalizeUifStemClient(filePath).replace(/[_\-\s]+/g, "");
+}
+
+function uifFolderRank(filePath, preferredFolder) {
+  const norm = String(filePath || "").replace(/\\/g, "/").toLowerCase();
+  const folder = norm.includes("/") ? norm.slice(0, norm.lastIndexOf("/")) : "";
+  if (preferredFolder && folder === preferredFolder) return 0;
+  if (folder === "ui_us") return 1;
+  if (folder === "ui") return 2;
+  if (folder === "uif") return 3;
+  return 4;
+}
+
+function findBestUifMatchClient(sourcePath, targetFiles) {
+  if (!sourcePath || !Array.isArray(targetFiles) || !targetFiles.length) {
+    return null;
+  }
+
+  const srcNorm = String(sourcePath).replace(/\\/g, "/").toLowerCase();
+  const srcFolder = srcNorm.includes("/") ? srcNorm.slice(0, srcNorm.lastIndexOf("/")) : "";
+  const srcBase = srcNorm.includes("/") ? srcNorm.slice(srcNorm.lastIndexOf("/") + 1) : srcNorm;
+  const srcStem = normalizeUifStemClient(srcNorm);
+  const srcLoose = looseUifStemClient(srcNorm);
+
+  const exact = targetFiles.find(
+    (f) => f.replace(/\\/g, "/").toLowerCase() === srcNorm
+  );
+  if (exact) return { file: exact, matchType: "exact" };
+
+  const sameBase = targetFiles.filter((f) => {
+    const n = f.replace(/\\/g, "/").toLowerCase();
+    const b = n.includes("/") ? n.slice(n.lastIndexOf("/") + 1) : n;
+    return b === srcBase;
+  });
+  if (sameBase.length) {
+    sameBase.sort(
+      (a, b) =>
+        uifFolderRank(a, srcFolder) - uifFolderRank(b, srcFolder) ||
+        a.length - b.length
+    );
+    return { file: sameBase[0], matchType: "filename" };
+  }
+
+  const sameStem = targetFiles.filter(
+    (f) => normalizeUifStemClient(f) === srcStem
+  );
+  if (sameStem.length) {
+    sameStem.sort(
+      (a, b) =>
+        uifFolderRank(a, srcFolder) - uifFolderRank(b, srcFolder) ||
+        a.length - b.length
+    );
+    return { file: sameStem[0], matchType: "stem" };
+  }
+
+  if (srcLoose) {
+    const sameLoose = targetFiles.filter(
+      (f) => looseUifStemClient(f) === srcLoose
+    );
+    if (sameLoose.length) {
+      sameLoose.sort(
+        (a, b) =>
+          uifFolderRank(a, srcFolder) - uifFolderRank(b, srcFolder) ||
+          a.length - b.length
+      );
+      return { file: sameLoose[0], matchType: "fuzzy" };
+    }
+  }
+
+  return null;
+}
+
+function updateCompareVisibility() {
+  if (!viewPanesEl || !primaryPaneBarEl) return;
+  const active = compareEnabled && comparePanes.length > 0;
+  viewPanesEl.classList.toggle("comparing", active);
+  primaryPaneBarEl.style.display = active ? "flex" : "none";
+  applyViewTransform();
+}
+
+function initCompareClients(clients) {
+  allClients = clients;
+  comparePanes = [];
+  if (!comparePanesEl) return;
+  comparePanesEl.innerHTML = "";
+
+  if (clients.length < 2) {
+    compareEnabled = false;
+    updateCompareVisibility();
+    return;
+  }
+
+  if (primaryClientBadgeEl) {
+    primaryClientBadgeEl.textContent = clients[0].label;
+    primaryClientBadgeEl.title = clients[0].dir;
+  }
+
+  const savedCompare = localStorage.getItem("uif_compare");
+  compareEnabled = savedCompare !== "false";
+  $uifCompare.prop("checked", compareEnabled);
+  $uifCompareWrap.css("display", "inline-flex");
+
+  for (let i = 1; i < clients.length; i++) {
+    const client = clients[i];
+    const paneEl = document.createElement("div");
+    paneEl.className = "view-pane compare-pane";
+    paneEl.setAttribute("data-client-id", String(client.id));
+
+    const barEl = document.createElement("div");
+    barEl.className = "pane-bar";
+
+    const badgeEl = document.createElement("span");
+    badgeEl.className = "pane-badge";
+    badgeEl.textContent = client.label;
+    badgeEl.title = client.dir;
+
+    const matchEl = document.createElement("span");
+    matchEl.className = "pane-match-badge";
+    matchEl.textContent = "idle";
+
+    const selectEl = document.createElement("select");
+    selectEl.className = "compare-file-select";
+    selectEl.title = `Select UIF from ${client.label}`;
+    const emptyOpt = document.createElement("option");
+    emptyOpt.value = "";
+    emptyOpt.textContent = `-- None (${client.files.length} files) --`;
+    selectEl.appendChild(emptyOpt);
+    for (let j = 0; j < client.files.length; j++) {
+      const opt = document.createElement("option");
+      opt.value = client.files[j];
+      opt.textContent = client.files[j];
+      selectEl.appendChild(opt);
+    }
+
+    const diffBtn = document.createElement("button");
+    diffBtn.type = "button";
+    diffBtn.className = "button small secondary compare-diff-btn";
+    diffBtn.textContent = "Diff";
+    diffBtn.disabled = true;
+
+    barEl.appendChild(badgeEl);
+    barEl.appendChild(matchEl);
+    barEl.appendChild(selectEl);
+    barEl.appendChild(diffBtn);
+
+    const wrapEl = document.createElement("div");
+    wrapEl.className = "compare-view-wrap";
+
+    const stageEl = document.createElement("div");
+    stageEl.className = "compare-view-stage";
+
+    const cViewEl = document.createElement("div");
+    cViewEl.className = "compare-view";
+    if (!$uifOutlines.is(":checked")) {
+      cViewEl.classList.add("no-outlines");
+    }
+
+    const emptyMsgEl = document.createElement("div");
+    emptyMsgEl.className = "compare-empty";
+    emptyMsgEl.textContent = "Select a UIF file to compare";
+
+    stageEl.appendChild(cViewEl);
+    wrapEl.appendChild(stageEl);
+    wrapEl.appendChild(emptyMsgEl);
+
+    paneEl.appendChild(barEl);
+    paneEl.appendChild(wrapEl);
+    comparePanesEl.appendChild(paneEl);
+
+    attachPanZoomToWrap(wrapEl);
+
+    const pane = {
+      client,
+      resourceBase: `/client/${client.id}/resource`,
+      paneEl,
+      matchEl,
+      selectEl,
+      diffBtn,
+      wrapEl,
+      stageEl,
+      viewEl: cViewEl,
+      emptyMsgEl,
+      currentFile: null,
+      matchType: null,
+      rawData: null,
+      viewData: null,
+      lastDiff: null,
+      token: 0,
+      abortController: null,
+    };
+
+    selectEl.addEventListener("change", function () {
+      const chosen = this.value;
+      if (!chosen) {
+        clearSingleComparePane(pane, "No file selected", "missing");
+      } else {
+        loadComparePaneFile(pane, chosen, "manual");
+      }
+      this.blur();
+    });
+
+    diffBtn.addEventListener("click", function () {
+      openDiffModal(pane);
+    });
+
+    comparePanes.push(pane);
+  }
+
+  $uifCompare.off("change.compare").on("change.compare", function () {
+    compareEnabled = this.checked;
+    localStorage.setItem("uif_compare", compareEnabled ? "true" : "false");
+    this.blur();
+    updateCompareVisibility();
+    if (compareEnabled && window.selectedFile) {
+      syncComparePanesForPrimary(window.selectedFile);
+    }
+  });
+
+  updateCompareVisibility();
+}
+
+function setCompareMatchBadge(pane, matchType) {
+  pane.matchType = matchType;
+  pane.matchEl.className = "pane-match-badge " + (matchType || "");
+  const labels = {
+    exact: "exact",
+    filename: "folder",
+    stem: "smart",
+    fuzzy: "smart",
+    manual: "manual",
+    missing: "missing",
+    loading: "loading",
+    error: "error",
+  };
+  pane.matchEl.textContent = labels[matchType] || "idle";
+}
+
+function clearSingleComparePane(pane, message, badge) {
+  pane.token++;
+  if (pane.abortController) {
+    pane.abortController.abort();
+    pane.abortController = null;
+  }
+  pane.currentFile = null;
+  pane.rawData = null;
+  pane.viewData = null;
+  pane.lastDiff = null;
+  pane.viewEl.innerHTML = "";
+  pane.emptyMsgEl.textContent = message || "";
+  pane.emptyMsgEl.style.display = message ? "flex" : "none";
+  pane.selectEl.value = "";
+  pane.diffBtn.disabled = true;
+  pane.diffBtn.textContent = "Diff";
+  pane.diffBtn.className = "button small secondary compare-diff-btn";
+  setCompareMatchBadge(pane, badge || "");
+}
+
+function clearComparePanesContent() {
+  if (primaryPaneFileEl) {
+    primaryPaneFileEl.textContent = "";
+  }
+  for (let pane of comparePanes) {
+    clearSingleComparePane(pane, "Select a UIF file to compare", "");
+  }
+}
+
+async function fetchClientUifJsonText(clientId, filename, signal) {
+  const encoding = getParseEncoding();
+  const cacheKey = `${clientId}:${encoding}:${filename}`;
+  if (compareJsonCache.has(cacheKey)) {
+    return compareJsonCache.get(cacheKey);
+  }
+
+  const res = await fetch(
+    `/uif-json?client=${encodeURIComponent(clientId)}&file=${encodeURIComponent(
+      filename
+    )}&encoding=${encodeURIComponent(encoding)}`,
+    { signal }
+  );
+  const text = await res.text();
+  if (!res.ok) {
+    let msg = "Load failed";
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && parsed.err) msg = parsed.err;
+    } catch (e) {}
+    throw new Error(msg);
+  }
+
+  if (compareJsonCache.has(cacheKey)) {
+    compareJsonCache.delete(cacheKey);
+  }
+  compareJsonCache.set(cacheKey, text);
+  if (compareJsonCache.size > COMPARE_CACHE_LIMIT) {
+    const oldest = compareJsonCache.keys().next().value;
+    compareJsonCache.delete(oldest);
+  }
+  return text;
+}
+
+async function loadComparePaneFile(pane, filename, matchType) {
+  if (pane.abortController) {
+    pane.abortController.abort();
+  }
+  const controller = new AbortController();
+  pane.abortController = controller;
+  const myToken = ++pane.token;
+
+  pane.currentFile = filename;
+  pane.selectEl.value = filename;
+  setCompareMatchBadge(pane, "loading");
+  pane.emptyMsgEl.textContent = "Loading " + filename + "...";
+  pane.emptyMsgEl.style.display = "flex";
+
+  try {
+    const rawText = await fetchClientUifJsonText(
+      pane.client.id,
+      filename,
+      controller.signal
+    );
+    if (myToken !== pane.token) return;
+
+    const rawCanonical = JSON.parse(rawText);
+    const viewClone = JSON.parse(rawText);
+    reverseChild(viewClone);
+
+    const dom = await BuildView(
+      viewClone,
+      () => myToken !== pane.token,
+      true,
+      pane.resourceBase
+    );
+    if (myToken !== pane.token || !dom) return;
+
+    pane.rawData = rawCanonical;
+    pane.viewData = viewClone;
+    pane.viewEl.innerHTML = "";
+    pane.viewEl.appendChild(dom);
+    pane.emptyMsgEl.style.display = "none";
+    setCompareMatchBadge(pane, matchType);
+    applyViewTransform();
+    updateComparePaneDiff(pane);
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    if (myToken !== pane.token) return;
+    pane.rawData = null;
+    pane.viewData = null;
+    pane.viewEl.innerHTML = "";
+    pane.emptyMsgEl.textContent =
+      "Error (" + filename + "): " + (err ? err.message : "Unknown");
+    pane.emptyMsgEl.style.display = "flex";
+    pane.diffBtn.disabled = true;
+    pane.diffBtn.textContent = "Diff";
+    setCompareMatchBadge(pane, "error");
+  }
+}
+
+function syncComparePanesForPrimary(primaryFile) {
+  if (primaryPaneFileEl) {
+    primaryPaneFileEl.textContent = primaryFile || "";
+  }
+  if (!comparePanes.length || !compareEnabled) return;
+  if (!primaryFile) {
+    clearComparePanesContent();
+    return;
+  }
+
+  for (let pane of comparePanes) {
+    const match = findBestUifMatchClient(primaryFile, pane.client.files);
+    if (match) {
+      loadComparePaneFile(pane, match.file, match.matchType);
+    } else {
+      clearSingleComparePane(
+        pane,
+        `No matching UIF found in "${pane.client.label}"`,
+        "missing"
+      );
+    }
+  }
+}
+
+async function refreshComparePaneTextures() {
+  if (!comparePanes.length) return;
+  for (let pane of comparePanes) {
+    if (pane.viewData) {
+      await UpdateAll(pane.viewData, pane.resourceBase);
+    }
+  }
+}
+
+/* ---------- Structured UIF Diff Engine ---------- */
+const DIFF_PROPS = [
+  { key: "x", cat: "layout", type: "num" },
+  { key: "y", cat: "layout", type: "num" },
+  { key: "width", cat: "layout", type: "num" },
+  { key: "height", cat: "layout", type: "num" },
+  { key: "mov_x", cat: "layout", type: "num" },
+  { key: "mov_y", cat: "layout", type: "num" },
+  { key: "mov_width", cat: "layout", type: "num" },
+  { key: "mov_height", cat: "layout", type: "num" },
+  { key: "click_x", cat: "layout", type: "num" },
+  { key: "click_y", cat: "layout", type: "num" },
+  { key: "click_width", cat: "layout", type: "num" },
+  { key: "click_height", cat: "layout", type: "num" },
+  { key: "text", cat: "text", type: "str" },
+  { key: "font", cat: "text", type: "str" },
+  { key: "fontSize", cat: "text", type: "num" },
+  { key: "fontFlags", cat: "text", type: "num" },
+  { key: "color", cat: "text", type: "color" },
+  { key: "lineSpacing", cat: "text", type: "num" },
+  { key: "fontBold", cat: "text", type: "num" },
+  { key: "fontItalic", cat: "text", type: "num" },
+  { key: "texture", cat: "texture", type: "str" },
+  { key: "crop", cat: "texture", type: "crop" },
+  { key: "animFrame", cat: "texture", type: "float" },
+  { key: "style", cat: "other", type: "num" },
+  { key: "reserved", cat: "other", type: "num" },
+  { key: "tooltip", cat: "other", type: "str" },
+  { key: "areaType", cat: "other", type: "num" },
+  { key: "sndOpen", cat: "other", type: "str" },
+  { key: "sndClose", cat: "other", type: "str" },
+  { key: "sndOn", cat: "other", type: "str" },
+  { key: "sndClick", cat: "other", type: "str" },
+  { key: "sndTyping", cat: "other", type: "str" },
+  { key: "format", cat: "other", type: "num" },
+  { key: "extra", cat: "other", type: "num" },
+];
+
+function diffNormValue(node, spec) {
+  const raw = node ? node[spec.key] : undefined;
+  if (spec.type === "num") return castToNumber(raw);
+  if (spec.type === "float") return Math.round(castToNumber(raw) * 10000) / 10000;
+  if (spec.type === "str") return raw == null ? "" : String(raw);
+  if (spec.type === "color") {
+    if (!Array.isArray(raw)) return null;
+    return raw.map((n) => castToNumber(n)).join(",");
+  }
+  if (spec.type === "crop") {
+    if (!raw) return null;
+    const r = (v) => Math.round(castToNumber(v) * 1e6) / 1e6;
+    return `${r(raw.left)}, ${r(raw.top)}, ${r(raw.right)}, ${r(raw.bottom)}`;
+  }
+  return raw;
+}
+
+function formatDiffVal(val, spec) {
+  if (val === null || val === undefined || val === "") return "(empty)";
+  if (spec.type === "str") return JSON.stringify(val);
+  if (spec.type === "color") return `rgba(${val})`;
+  if (spec.type === "crop") return `[${val}]`;
+  return String(val);
+}
+
+function widgetLabel(node, indexInType) {
+  let base = node.type || "node";
+  if (node.id) return `${base}#${node.id}`;
+  if (node.type === "image" && node.reserved != null) {
+    const names = ["normal", "down", "hover", "disable"];
+    if (names[node.reserved]) return `${base}[${names[node.reserved]}]`;
+  }
+  return indexInType != null ? `${base}[${indexInType}]` : base;
+}
+
+function summarizeWidget(node) {
+  const parts = [];
+  if (node.width || node.height) {
+    parts.push(`rect(${castToNumber(node.x)}, ${castToNumber(node.y)}, ${castToNumber(node.width)}×${castToNumber(node.height)})`);
+  }
+  if (node.text) parts.push(`text=${JSON.stringify(node.text)}`);
+  if (node.texture) parts.push(`tex=${node.texture}`);
+  return parts.join(" | ") || node.type;
+}
+
+function diffUifTrees(rootA, rootB) {
+  const entries = [];
+
+  function comparePair(a, b, pathStr, primaryTrail) {
+    const propDiffs = [];
+    for (let spec of DIFF_PROPS) {
+      const va = diffNormValue(a, spec);
+      const vb = diffNormValue(b, spec);
+      if (va !== vb) {
+        propDiffs.push({
+          key: spec.key,
+          cat: spec.cat,
+          a: formatDiffVal(va, spec),
+          b: formatDiffVal(vb, spec),
+        });
+      }
+    }
+    if (propDiffs.length) {
+      entries.push({
+        kind: "changed",
+        path: pathStr,
+        type: a.type,
+        id: a.id || b.id || "",
+        primaryTrail,
+        props: propDiffs,
+      });
+    }
+
+    const listA = Array.isArray(a.children) ? a.children : [];
+    const listB = Array.isArray(b.children) ? b.children : [];
+    const usedA = new Set();
+    const usedB = new Set();
+    const pairs = [];
+
+    // Pass 1: Match by non-empty id (case-insensitive)
+    for (let i = 0; i < listA.length; i++) {
+      const idA = (listA[i].id || "").toLowerCase();
+      if (!idA) continue;
+      for (let j = 0; j < listB.length; j++) {
+        if (usedB.has(j)) continue;
+        const idB = (listB[j].id || "").toLowerCase();
+        if (idB && idA === idB && listA[i].type === listB[j].type) {
+          usedA.add(i);
+          usedB.add(j);
+          pairs.push([i, j]);
+          break;
+        }
+      }
+    }
+
+    // Pass 2: Match unnamed children by (type, reserved)
+    for (let i = 0; i < listA.length; i++) {
+      if (usedA.has(i)) continue;
+      const resA = castToNumber(listA[i].reserved);
+      for (let j = 0; j < listB.length; j++) {
+        if (usedB.has(j)) continue;
+        if (
+          listA[i].type === listB[j].type &&
+          castToNumber(listB[j].reserved) === resA &&
+          (!listA[i].id && !listB[j].id)
+        ) {
+          usedA.add(i);
+          usedB.add(j);
+          pairs.push([i, j]);
+          break;
+        }
+      }
+    }
+
+    // Pass 3: Match remaining by same type in order
+    for (let i = 0; i < listA.length; i++) {
+      if (usedA.has(i)) continue;
+      for (let j = 0; j < listB.length; j++) {
+        if (usedB.has(j)) continue;
+        if (listA[i].type === listB[j].type) {
+          usedA.add(i);
+          usedB.add(j);
+          pairs.push([i, j]);
+          break;
+        }
+      }
+    }
+
+    const typeCountersA = {};
+    for (let [i, j] of pairs) {
+      const ca = listA[i];
+      const cb = listB[j];
+      const idx = typeCountersA[ca.type] || 0;
+      typeCountersA[ca.type] = idx + 1;
+      const childPath = `${pathStr} > ${widgetLabel(ca, idx)}`;
+      comparePair(ca, cb, childPath, primaryTrail.concat(i));
+    }
+
+    for (let i = 0; i < listA.length; i++) {
+      if (usedA.has(i)) continue;
+      const ca = listA[i];
+      entries.push({
+        kind: "removed",
+        path: `${pathStr} > ${widgetLabel(ca, i)}`,
+        type: ca.type,
+        id: ca.id || "",
+        primaryTrail: primaryTrail.concat(i),
+        summary: summarizeWidget(ca),
+      });
+    }
+
+    for (let j = 0; j < listB.length; j++) {
+      if (usedB.has(j)) continue;
+      const cb = listB[j];
+      entries.push({
+        kind: "added",
+        path: `${pathStr} > ${widgetLabel(cb, j)}`,
+        type: cb.type,
+        id: cb.id || "",
+        primaryTrail: null,
+        summary: summarizeWidget(cb),
+      });
+    }
+  }
+
+  comparePair(rootA, rootB, widgetLabel(rootA), []);
+
+  let changedCount = 0;
+  let addedCount = 0;
+  let removedCount = 0;
+  for (let e of entries) {
+    if (e.kind === "changed") changedCount++;
+    else if (e.kind === "added") addedCount++;
+    else if (e.kind === "removed") removedCount++;
+  }
+
+  return {
+    entries,
+    total: entries.length,
+    changedCount,
+    addedCount,
+    removedCount,
+  };
+}
+
+function findPrimaryNodeByCanonicalTrail(trail) {
+  if (!window.data || !Array.isArray(trail)) return null;
+  let cur = window.data;
+  for (let canonicalIdx of trail) {
+    if (!cur.children || !cur.children.length) return null;
+    // window.data children are reversed relative to canonical getJSON order
+    const revIdx = cur.children.length - 1 - canonicalIdx;
+    cur = cur.children[revIdx];
+    if (!cur) return null;
+  }
+  return cur;
+}
+
+function updateComparePaneDiff(pane) {
+  if (!window.data || !pane.rawData) {
+    pane.lastDiff = null;
+    pane.diffBtn.disabled = true;
+    pane.diffBtn.textContent = "Diff";
+    pane.diffBtn.className = "button small secondary compare-diff-btn";
+    return;
+  }
+
+  const canonicalPrimary = getJSON(window.data);
+  const diff = diffUifTrees(canonicalPrimary, pane.rawData);
+  pane.lastDiff = diff;
+  pane.diffBtn.disabled = false;
+
+  if (diff.total === 0) {
+    pane.diffBtn.textContent = "✓ Same";
+    pane.diffBtn.className = "button small success compare-diff-btn";
+  } else {
+    pane.diffBtn.textContent = `Diff (${diff.total})`;
+    pane.diffBtn.className = "button small warning compare-diff-btn";
+  }
+}
+
+function refreshAllCompareDiffs() {
+  for (let pane of comparePanes) {
+    if (pane.rawData) {
+      updateComparePaneDiff(pane);
+    }
+  }
+}
+
+/* ---------- Diff Modal UI ---------- */
+const diffModalEl = document.getElementById("diff-modal");
+const diffMetaEl = document.getElementById("diff-modal-meta");
+const diffSummaryEl = document.getElementById("diff-summary-badges");
+const diffListEl = document.getElementById("diff-list");
+const diffCatSelectEl = document.getElementById("diff-cat-filter");
+const diffSearchEl = document.getElementById("diff-search");
+
+let activeDiffPane = null;
+let diffKindFilter = "all";
+
+function renderDiffModalList() {
+  if (!activeDiffPane || !activeDiffPane.lastDiff || !diffListEl) return;
+  const diff = activeDiffPane.lastDiff;
+  const catFilter = diffCatSelectEl ? diffCatSelectEl.value : "all";
+  const query = (diffSearchEl ? diffSearchEl.value : "").trim().toLowerCase();
+
+  if (diff.total === 0) {
+    diffSummaryEl.innerHTML = `<span class="diff-pill same">✓ Identical</span>`;
+    diffListEl.innerHTML = `<div class="diff-empty">No differences found between these two UIF files.</div>`;
+    return;
+  }
+
+  diffSummaryEl.innerHTML =
+    `<span class="diff-pill changed">~${diff.changedCount}</span>` +
+    `<span class="diff-pill added">+${diff.addedCount}</span>` +
+    `<span class="diff-pill removed">-${diff.removedCount}</span>`;
+
+  const frag = document.createDocumentFragment();
+  let shown = 0;
+
+  for (let entry of diff.entries) {
+    if (diffKindFilter !== "all" && entry.kind !== diffKindFilter) continue;
+
+    let props = entry.props || [];
+    if (entry.kind === "changed" && catFilter !== "all") {
+      props = props.filter((p) => p.cat === catFilter);
+      if (!props.length) continue;
+    }
+
+    if (query) {
+      const hay =
+        entry.path.toLowerCase() +
+        " " +
+        (entry.summary || "").toLowerCase() +
+        " " +
+        props.map((p) => `${p.key} ${p.a} ${p.b}`).join(" ").toLowerCase();
+      if (!hay.includes(query)) continue;
+    }
+
+    shown++;
+    const card = document.createElement("div");
+    card.className = "diff-card " + entry.kind;
+
+    const head = document.createElement("div");
+    head.className =
+      "diff-card-head" + (entry.primaryTrail ? " clickable" : "");
+    head.innerHTML =
+      `<span class="diff-kind-tag ${entry.kind}">${entry.kind}</span>` +
+      `<span>${escapeHtmlAttr(entry.path)}</span>`;
+
+    if (entry.primaryTrail) {
+      head.title = "Click to select this widget in Primary editor";
+      head.addEventListener("click", function () {
+        const node = findPrimaryNodeByCanonicalTrail(entry.primaryTrail);
+        if (node && node.div && typeof node.div.onclick === "function") {
+          closeDiffModal();
+          node.div.onclick({ stopPropagation() {} });
+        }
+      });
+    }
+
+    card.appendChild(head);
+
+    const body = document.createElement("div");
+    body.className = "diff-props";
+
+    if (entry.kind === "changed") {
+      for (let p of props) {
+        const row = document.createElement("div");
+        row.className = "diff-prop-row";
+        row.innerHTML =
+          `<span class="diff-prop-name">${escapeHtmlAttr(p.key)}</span>` +
+          `<span class="diff-val-a">${escapeHtmlAttr(p.a)}</span>` +
+          `<span class="diff-arrow">→</span>` +
+          `<span class="diff-val-b">${escapeHtmlAttr(p.b)}</span>`;
+        body.appendChild(row);
+      }
+    } else {
+      const row = document.createElement("div");
+      row.className = entry.kind === "added" ? "diff-val-b" : "diff-val-a";
+      row.textContent = entry.summary || "";
+      body.appendChild(row);
+    }
+
+    card.appendChild(body);
+    frag.appendChild(card);
+  }
+
+  diffListEl.innerHTML = "";
+  if (shown === 0) {
+    diffListEl.innerHTML = `<div class="diff-empty">No differences match the current filter.</div>`;
+  } else {
+    diffListEl.appendChild(frag);
+  }
+}
+
+function openDiffModal(pane) {
+  if (!diffModalEl || !pane) return;
+  updateComparePaneDiff(pane);
+  if (!pane.lastDiff) return;
+  activeDiffPane = pane;
+  diffKindFilter = "all";
+  $("#diff-kind-filters button")
+    .removeClass("primary")
+    .addClass("secondary")
+    .filter('[data-kind="all"]')
+    .removeClass("secondary")
+    .addClass("primary");
+  if (diffCatSelectEl) diffCatSelectEl.value = "all";
+  if (diffSearchEl) diffSearchEl.value = "";
+
+  const primaryLabel = allClients[0] ? allClients[0].label : "Primary";
+  diffMetaEl.textContent = `[${primaryLabel}] ${window.selectedFile || ""} ↔ [${pane.client.label}] ${pane.currentFile || ""}`;
+  renderDiffModalList();
+  diffModalEl.classList.add("open");
+}
+
+function closeDiffModal() {
+  if (!diffModalEl) return;
+  diffModalEl.classList.remove("open");
+  activeDiffPane = null;
+}
+
+if (diffModalEl) {
+  $(".diff-modal-close").on("click", closeDiffModal);
+  diffModalEl.addEventListener("mousedown", function (e) {
+    if (e.target === diffModalEl) closeDiffModal();
+  });
+  $("#diff-kind-filters").on("click", "button", function () {
+    diffKindFilter = this.getAttribute("data-kind") || "all";
+    $("#diff-kind-filters button")
+      .removeClass("primary")
+      .addClass("secondary");
+    $(this).removeClass("secondary").addClass("primary");
+    renderDiffModalList();
+  });
+  $(diffCatSelectEl).on("change", renderDiffModalList);
+  $(diffSearchEl).on("input", renderDiffModalList);
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && diffModalEl.classList.contains("open")) {
+      e.preventDefault();
+      closeDiffModal();
+    }
+  });
+}

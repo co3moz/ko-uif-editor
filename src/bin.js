@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const pkg = require('../package.json');
-const { createApp } = require('./app');
+const { createApp, buildClientLabels } = require('./app');
 const { scanUifFiles } = require('./lib/uifScanner');
 
 function printHelp() {
@@ -15,6 +15,7 @@ Usage:
   npx ${pkg.name} [dir] [options]
 
 Options:
+  -c, --client <path>   Client directory (repeatable for side-by-side compare/diff; disables cwd)
   -d, --dir <path>      Knight Online client directory (default: current directory)
   --hd <path>           Optional HD textures directory (searched first when HD flag is enabled)
   -p, --port <port>     Port to listen on (default: $PORT or 3000)
@@ -27,6 +28,7 @@ Options:
 Examples:
   npx ${pkg.name}
   npx ${pkg.name} "C:\\NTTGame\\KnightOnlineEn" -p 8080
+  npx ${pkg.name} --client "C:\\clients\\1505" --client "C:\\clients\\1298"
   npx ${pkg.name} --hd "C:\\projects\\knight\\ko-rust\\clients\\output_dxt"
   npx ${pkg.name} --glob "{ui,ui_us}/**/*.uif"
 `.trim());
@@ -35,6 +37,7 @@ Examples:
 function parseArgs(argv) {
   const opts = {
     dir: process.cwd(),
+    clients: [],
     hd: process.env.HD_DIR ? path.resolve(process.env.HD_DIR) : null,
     port: Number(process.env.PORT) || 3000,
     host: process.env.HOST || '0.0.0.0',
@@ -53,6 +56,10 @@ function parseArgs(argv) {
       opts.help = true;
     } else if (arg === '-v' || arg === '--version') {
       opts.version = true;
+    } else if (arg === '-c' || arg === '--client') {
+      const val = argv[++i];
+      if (!val) throw new Error('Missing value for ' + arg);
+      opts.clients.push(path.resolve(val));
     } else if (arg === '-d' || arg === '--dir') {
       const val = argv[++i];
       if (!val) throw new Error('Missing value for ' + arg);
@@ -91,6 +98,20 @@ function parseArgs(argv) {
   return opts;
 }
 
+async function assertDirectory(targetPath, label) {
+  let stat;
+  try {
+    stat = await fs.promises.stat(targetPath);
+  } catch (err) {
+    console.error(`Error: ${label} does not exist:`, targetPath);
+    process.exit(1);
+  }
+  if (!stat.isDirectory()) {
+    console.error(`Error: ${label} is not a directory:`, targetPath);
+    process.exit(1);
+  }
+}
+
 async function main() {
   let opts;
   try {
@@ -111,36 +132,27 @@ async function main() {
     process.exit(0);
   }
 
-  let stat;
-  try {
-    stat = await fs.promises.stat(opts.dir);
-  } catch (err) {
-    console.error('Error: Directory does not exist:', opts.dir);
-    process.exit(1);
-  }
+  // If --client is provided, ignore cwd / default dir
+  const clientDirs = opts.clients.length > 0 ? opts.clients : [opts.dir];
 
-  if (!stat.isDirectory()) {
-    console.error('Error: Target path is not a directory:', opts.dir);
-    process.exit(1);
+  for (let i = 0; i < clientDirs.length; i++) {
+    await assertDirectory(
+      clientDirs[i],
+      opts.clients.length > 0 ? `Client #${i + 1} directory` : 'Directory'
+    );
   }
 
   if (opts.hd) {
-    let hdStat;
-    try {
-      hdStat = await fs.promises.stat(opts.hd);
-    } catch (err) {
-      console.error('Error: HD directory does not exist:', opts.hd);
-      process.exit(1);
-    }
-    if (!hdStat.isDirectory()) {
-      console.error('Error: HD path is not a directory:', opts.hd);
-      process.exit(1);
-    }
+    await assertDirectory(opts.hd, 'HD directory');
   }
 
-  const files = await scanUifFiles(opts.dir, opts.glob);
+  const labeledClients = buildClientLabels(clientDirs);
+  const fileCounts = await Promise.all(
+    labeledClients.map((c) => scanUifFiles(c.dir, opts.glob).then((f) => f.length))
+  );
+
   const app = createApp({
-    resourceDir: opts.dir,
+    clients: labeledClients,
     hdDir: opts.hd,
     uifGlob: opts.glob,
     readonly: true
@@ -151,11 +163,21 @@ async function main() {
     const url = `http://${displayHost}:${opts.port}`;
     console.log(`${pkg.name} v${pkg.version} (readonly mode)`);
     console.log(`URL:       ${url}`);
-    console.log(`Directory: ${opts.dir}`);
+    if (labeledClients.length === 1) {
+      console.log(`Directory: ${labeledClients[0].dir}`);
+      console.log(`UIF glob:  ${opts.glob} (${fileCounts[0]} files found)`);
+    } else {
+      console.log(`Clients:   ${labeledClients.length} (compare mode enabled, cwd disabled)`);
+      for (let i = 0; i < labeledClients.length; i++) {
+        console.log(
+          `  #${i + 1} [${labeledClients[i].label}] ${labeledClients[i].dir} (${fileCounts[i]} UIF files)`
+        );
+      }
+      console.log(`UIF glob:  ${opts.glob}`);
+    }
     if (opts.hd) {
       console.log(`HD dir:    ${opts.hd}`);
     }
-    console.log(`UIF glob:  ${opts.glob} (${files.length} files found)`);
     console.log('Textures:  on-the-fly DXT -> PNG (no files written to client directory)');
 
     if (opts.open) {

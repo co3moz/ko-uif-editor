@@ -20,6 +20,9 @@ This starts the server on `http://localhost:3000` and opens it in your browser a
 # Target a specific client folder and port
 npx ko-uif-editor "C:\NTTGame\KnightOnlineEn" -p 8080
 
+# Compare two or more clients side by side (disables cwd)
+npx ko-uif-editor --client "C:\clients\1505" --client "C:\clients\1298"
+
 # Use an HD texture directory (falls back to original textures when missing)
 npx ko-uif-editor --hd "C:\path\to\output_dxt"
 
@@ -31,6 +34,7 @@ npx ko-uif-editor --glob "{ui,ui_us}/**/*.uif"
 
 | Option | Description | Default |
 | --- | --- | --- |
+| `-c, --client <path>` | Client directory (repeatable for side-by-side compare/diff; disables cwd) | — |
 | `[dir]`, `-d, --dir <path>` | Knight Online client directory | Current directory |
 | `--hd <path>` | Optional HD textures directory (enabled via the **HD** toggle in UI) | — |
 | `-p, --port <port>` | Server port | `$PORT` or `3000` |
