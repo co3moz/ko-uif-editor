@@ -52,7 +52,8 @@
   box-shadow: none !important;
 }
 
-#view.no-outlines .uif-rect-overlay {
+#view.no-outlines .uif-rect-overlay,
+.compare-view.no-outlines .uif-rect-overlay {
   display: none !important;
 }
 

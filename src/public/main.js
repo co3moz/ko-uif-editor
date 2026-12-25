@@ -564,13 +564,21 @@ function resolveButtonStateImage(btnObj, stateKey) {
   return normal;
 }
 
-function setButtonLockedState(btnObj, stateKey) {
+function setButtonLockedState(btnObj, stateKey, skipSync) {
   if (!btnObj || !btnObj.div) return;
   btnObj.div._lockedState = stateKey || null;
   if (stateKey) {
     showButtonState(btnObj, resolveButtonStateImage(btnObj, stateKey));
   } else {
     showButtonState(btnObj, getButtonStateImages(btnObj).normal);
+  }
+  if (!skipSync) {
+    for (let root of getOtherPaneRoots(btnObj)) {
+      let match = findMatchingNodeInTree(btnObj, root);
+      if (match && match.div) {
+        setButtonLockedState(match, stateKey, true);
+      }
+    }
   }
 }
 
@@ -598,11 +606,39 @@ function getAnimatedFrames(imgObj) {
 
 const activeAnimTimers = new Set();
 
-function stopImageAnimation(imgObj) {
-  if (!imgObj || !imgObj.div || !imgObj.div._animTimer) return;
-  clearInterval(imgObj.div._animTimer);
-  activeAnimTimers.delete(imgObj.div._animTimer);
-  imgObj.div._animTimer = null;
+function stopImageAnimation(imgObj, skipSync) {
+  if (!imgObj || !imgObj.div) return;
+  if (imgObj.div._animTimer) {
+    clearInterval(imgObj.div._animTimer);
+    activeAnimTimers.delete(imgObj.div._animTimer);
+    imgObj.div._animTimer = null;
+  }
+  if (!skipSync) {
+    for (let root of getOtherPaneRoots(imgObj)) {
+      let match = findMatchingNodeInTree(imgObj, root);
+      if (match && match.div) {
+        stopImageAnimation(match, true);
+      }
+    }
+  }
+}
+
+function stopAnimTimersInTree(root) {
+  if (!root) return;
+  let stack = [root];
+  while (stack.length) {
+    let cur = stack.pop();
+    if (cur.div && cur.div._animTimer) {
+      clearInterval(cur.div._animTimer);
+      activeAnimTimers.delete(cur.div._animTimer);
+      cur.div._animTimer = null;
+    }
+    if (cur.children && cur.children.length) {
+      for (let i = 0; i < cur.children.length; i++) {
+        stack.push(cur.children[i]);
+      }
+    }
+  }
 }
 
 function clearAllAnimTimers() {
@@ -612,7 +648,7 @@ function clearAllAnimTimers() {
   activeAnimTimers.clear();
 }
 
-function showAnimatedFrame(imgObj, index) {
+function showAnimatedFrame(imgObj, index, skipSync) {
   if (!imgObj || !imgObj.div) return;
   let frames = getAnimatedFrames(imgObj);
   if (!frames.length) return;
@@ -623,6 +659,66 @@ function showAnimatedFrame(imgObj, index) {
       frames[i].div.style.display = i === wrapped ? "" : "none";
     }
   }
+  if (!skipSync) {
+    for (let root of getOtherPaneRoots(imgObj)) {
+      let match = findMatchingNodeInTree(imgObj, root);
+      if (match && match.div && getAnimatedFrames(match).length) {
+        showAnimatedFrame(match, index, true);
+      }
+    }
+  }
+}
+
+function startImageAnimation(imgObj, skipSync) {
+  if (!imgObj || !imgObj.div) return;
+  let frames = getAnimatedFrames(imgObj);
+  if (!frames.length) return;
+  stopImageAnimation(imgObj, skipSync);
+
+  let fps = Math.max(0.5, castToNumber(imgObj.animFrame) || 6);
+  let intervalMs = Math.max(16, Math.round(1000 / fps));
+
+  if (!skipSync) {
+    for (let root of getOtherPaneRoots(imgObj)) {
+      let match = findMatchingNodeInTree(imgObj, root);
+      if (!match || !match.div || !getAnimatedFrames(match).length) continue;
+      let matchFps = Math.max(0.5, castToNumber(match.animFrame) || 6);
+      if (Math.abs(matchFps - fps) >= 0.01) {
+        startImageAnimation(match, true);
+      }
+    }
+  }
+
+  let timer = setInterval(() => {
+    let curFrames = getAnimatedFrames(imgObj);
+    if (!curFrames.length || !imgObj.div) {
+      stopImageAnimation(imgObj, skipSync);
+      return;
+    }
+    let nextIdx = (imgObj.div._animIndex || 0) + 1;
+    showAnimatedFrame(imgObj, nextIdx, true);
+    if (!skipSync) {
+      for (let root of getOtherPaneRoots(imgObj)) {
+        let match = findMatchingNodeInTree(imgObj, root);
+        if (
+          match &&
+          match.div &&
+          !match.div._animTimer &&
+          getAnimatedFrames(match).length
+        ) {
+          showAnimatedFrame(match, nextIdx, true);
+        }
+      }
+    }
+    if (picked && picked.uif === imgObj) {
+      $(".controls .anim-frame-label").text(
+        `Frame ${(imgObj.div._animIndex || 0) + 1} / ${curFrames.length}`
+      );
+    }
+  }, intervalMs);
+
+  imgObj.div._animTimer = timer;
+  activeAnimTimers.add(timer);
 }
 
 function setupAnimatedImage(imgObj) {
@@ -630,17 +726,17 @@ function setupAnimatedImage(imgObj) {
   let frames = getAnimatedFrames(imgObj);
   let childImages = (imgObj.children || []).filter((x) => x.type == "image");
   if (!frames.length) {
-    stopImageAnimation(imgObj);
+    stopImageAnimation(imgObj, true);
     for (let c of childImages) {
       if (c.div) c.div.style.display = "";
     }
     return;
   }
   let idx = imgObj.div._animIndex != null ? imgObj.div._animIndex : 0;
-  showAnimatedFrame(imgObj, idx);
+  showAnimatedFrame(imgObj, idx, true);
 }
 
-function applyProgressPreview(progObj, pct) {
+function applyProgressPreview(progObj, pct, skipSync) {
   if (!progObj || !progObj.div) return;
   let clamped = Math.max(0, Math.min(100, castToNumber(pct)));
   progObj.div._progressPreview = clamped;
@@ -650,6 +746,14 @@ function applyProgressPreview(progObj, pct) {
   );
   if (fg && fg.div) {
     fg.div.style.width = castToNumber(fg.width) * ratio + "px";
+  }
+  if (!skipSync) {
+    for (let root of getOtherPaneRoots(progObj)) {
+      let match = findMatchingNodeInTree(progObj, root);
+      if (match && match.div) {
+        applyProgressPreview(match, clamped, true);
+      }
+    }
   }
 }
 
@@ -666,42 +770,58 @@ function setupTrackBarOrder(trackObj) {
 }
 
 function clearSelectionOverlays() {
-  if (!view) return;
-  $(view).find(".uif-rect-overlay").remove();
+  $("#view-panes .uif-rect-overlay").remove();
+}
+
+function appendSelectionOverlaysToView(targetViewEl, rootData, targetUif) {
+  if (!targetViewEl || !rootData || !targetUif) return;
+
+  let rootX = castToNumber(rootData.x);
+  let rootY = castToNumber(rootData.y);
+
+  let movW = castToNumber(targetUif.mov_width);
+  let movH = castToNumber(targetUif.mov_height);
+  if (movW > 0 && movH > 0) {
+    let movEl = document.createElement("div");
+    movEl.className = "uif-rect-overlay movable";
+    movEl.setAttribute("data-label", `movable (${movW}x${movH})`);
+    movEl.style.left = castToNumber(targetUif.mov_x) - rootX + "px";
+    movEl.style.top = castToNumber(targetUif.mov_y) - rootY + "px";
+    movEl.style.width = movW + "px";
+    movEl.style.height = movH + "px";
+    targetViewEl.appendChild(movEl);
+  }
+
+  if (targetUif.type == "button") {
+    let clickW = castToNumber(targetUif.click_width);
+    let clickH = castToNumber(targetUif.click_height);
+    if (clickW > 0 && clickH > 0) {
+      let clickEl = document.createElement("div");
+      clickEl.className = "uif-rect-overlay click";
+      clickEl.setAttribute("data-label", `click (${clickW}x${clickH})`);
+      clickEl.style.left = castToNumber(targetUif.click_x) - rootX + "px";
+      clickEl.style.top = castToNumber(targetUif.click_y) - rootY + "px";
+      clickEl.style.width = clickW + "px";
+      clickEl.style.height = clickH + "px";
+      targetViewEl.appendChild(clickEl);
+    }
+  }
 }
 
 function renderSelectionOverlays(uif) {
   clearSelectionOverlays();
   if (!uif || !window.data || !view) return;
+  appendSelectionOverlaysToView(view, window.data, uif);
 
-  let rootX = castToNumber(window.data.x);
-  let rootY = castToNumber(window.data.y);
-
-  let movW = castToNumber(uif.mov_width);
-  let movH = castToNumber(uif.mov_height);
-  if (movW > 0 && movH > 0) {
-    let movEl = document.createElement("div");
-    movEl.className = "uif-rect-overlay movable";
-    movEl.setAttribute("data-label", `movable (${movW}x${movH})`);
-    movEl.style.left = castToNumber(uif.mov_x) - rootX + "px";
-    movEl.style.top = castToNumber(uif.mov_y) - rootY + "px";
-    movEl.style.width = movW + "px";
-    movEl.style.height = movH + "px";
-    view.appendChild(movEl);
-  }
-
-  if (uif.type == "button") {
-    let clickW = castToNumber(uif.click_width);
-    let clickH = castToNumber(uif.click_height);
-    if (clickW > 0 && clickH > 0) {
-      let clickEl = document.createElement("div");
-      clickEl.className = "uif-rect-overlay click";
-      clickEl.setAttribute("data-label", `click (${clickW}x${clickH})`);
-      clickEl.style.left = castToNumber(uif.click_x) - rootX + "px";
-      clickEl.style.top = castToNumber(uif.click_y) - rootY + "px";
-      clickEl.style.width = clickW + "px";
-      clickEl.style.height = clickH + "px";
-      view.appendChild(clickEl);
+  if (compareEnabled && comparePanes.length) {
+    for (let pane of comparePanes) {
+      if (!pane.viewData || !pane.viewEl) continue;
+      let match = findMatchingNodeInTree(uif, pane.viewData, {
+        allowCrossType: true,
+      });
+      if (match) {
+        appendSelectionOverlaysToView(pane.viewEl, pane.viewData, match);
+      }
     }
   }
 }
@@ -731,6 +851,7 @@ function treeClick(item) {
       setButtonLockedState(btnCtx.button, key);
     } else {
       showButtonState(btnCtx.button, btnCtx.stateImage);
+      applyButtonHoverStateToOthers(btnCtx.button, "normal");
     }
   }
 
@@ -756,6 +877,14 @@ function treeClick(item) {
       }
 
       s = s.father;
+    }
+  }
+  for (let root of getComparePaneRoots()) {
+    let match = findMatchingNodeInTree(picked.uif, root, {
+      allowCrossType: true,
+    });
+    if (match && match.div) {
+      $(match.div).addClass("picked");
     }
   }
 
@@ -1141,23 +1270,7 @@ function treeClick(item) {
       if (uif.div && uif.div._animTimer) {
         stopImageAnimation(uif);
       } else {
-        let fps = Math.max(0.5, castToNumber(uif.animFrame) || 6);
-        let intervalMs = Math.max(16, Math.round(1000 / fps));
-        let timer = setInterval(() => {
-          let frames = getAnimatedFrames(uif);
-          if (!frames.length || !uif.div) {
-            stopImageAnimation(uif);
-            return;
-          }
-          showAnimatedFrame(uif, (uif.div._animIndex || 0) + 1);
-          if (picked && picked.uif === uif) {
-            $(".controls .anim-frame-label").text(
-              `Frame ${(uif.div._animIndex || 0) + 1} / ${frames.length}`
-            );
-          }
-        }, intervalMs);
-        uif.div._animTimer = timer;
-        activeAnimTimers.add(timer);
+        startImageAnimation(uif);
       }
       updateAnimUi();
     });
@@ -1361,21 +1474,22 @@ function BuildTree(obj, father) {
     checkBox[1].div = div;
     checkBox[1].father = father;
     checkBox[0].div = div;
+    checkBox[0].uif = obj;
 
     checkBox.on("change", function () {
-      $("[tree]").map((i, e) => {
-        let $e = $(e);
-        if (e.div) {
-          let checked =
-            $e.is(":checked") || $e.attr("data-indeterminate") == "true";
-          e.div.style.visibility = checked ? "" : "hidden";
-        }
-      });
+      applyPrimaryTreeVisibility();
+      scheduleTreeVisibilitySync();
     });
 
     checkBox.on("mouseover", function () {
       $("[uif]").removeClass("hover");
       $(div).addClass("hover");
+      for (let root of getComparePaneRoots()) {
+        let match = findMatchingNodeInTree(obj, root, { allowCrossType: true });
+        if (match && match.div) {
+          $(match.div).addClass("hover");
+        }
+      }
     });
 
     checkBox.on("mouseleave", function () {
@@ -1501,18 +1615,22 @@ function setupButtonStates(btnObj) {
   div.onmouseenter = () => {
     if (div._lockedState) return;
     showButtonState(btnObj, up || normal);
+    applyButtonHoverStateToOthers(btnObj, "hover");
   };
   div.onmouseleave = () => {
     if (div._lockedState) return;
     showButtonState(btnObj, normal);
+    applyButtonHoverStateToOthers(btnObj, "normal");
   };
   div.onmousedown = (e) => {
     if (div._lockedState) return;
     showButtonState(btnObj, e.shiftKey ? disable || normal : down || normal);
+    applyButtonHoverStateToOthers(btnObj, e.shiftKey ? "disable" : "down");
   };
   div.onmouseup = () => {
     if (div._lockedState) return;
     showButtonState(btnObj, up || normal);
+    applyButtonHoverStateToOthers(btnObj, "hover");
   };
 }
 
@@ -1615,7 +1733,7 @@ async function UpdateView(obj, silent, resourceBase) {
   }
 
   if (obj.type == "progress" && div._progressPreview != null) {
-    applyProgressPreview(obj, div._progressPreview);
+    applyProgressPreview(obj, div._progressPreview, true);
   }
 }
 
@@ -3317,6 +3435,18 @@ function initCompareClients(clients) {
       openDiffModal(pane);
     });
 
+    cViewEl.addEventListener("click", function (e) {
+      if (!window.data) return;
+      const targetEl = e.target.closest("[uif]");
+      if (!targetEl || !targetEl.uif) return;
+      const match = findMatchingNodeInTree(targetEl.uif, window.data, {
+        allowCrossType: true,
+      });
+      if (match && match.div && typeof match.div.onclick === "function") {
+        match.div.onclick({ stopPropagation() {} });
+      }
+    });
+
     comparePanes.push(pane);
   }
 
@@ -3355,6 +3485,7 @@ function clearSingleComparePane(pane, message, badge) {
     pane.abortController.abort();
     pane.abortController = null;
   }
+  stopAnimTimersInTree(pane.viewData);
   pane.currentFile = null;
   pane.rawData = null;
   pane.viewData = null;
@@ -3446,6 +3577,7 @@ async function loadComparePaneFile(pane, filename, matchType) {
     );
     if (myToken !== pane.token || !dom) return;
 
+    stopAnimTimersInTree(pane.viewData);
     pane.rawData = rawCanonical;
     pane.viewData = viewClone;
     pane.viewEl.innerHTML = "";
@@ -3453,6 +3585,7 @@ async function loadComparePaneFile(pane, filename, matchType) {
     pane.emptyMsgEl.style.display = "none";
     setCompareMatchBadge(pane, matchType);
     applyViewTransform();
+    syncPrimaryStatesToComparePane(pane);
     updateComparePaneDiff(pane);
   } catch (err) {
     if (err && err.name === "AbortError") return;
@@ -3498,6 +3631,354 @@ async function refreshComparePaneTextures() {
   for (let pane of comparePanes) {
     if (pane.viewData) {
       await UpdateAll(pane.viewData, pane.resourceBase);
+    }
+  }
+}
+
+/* ---------- Cross-Pane Widget Matching & State Synchronization ---------- */
+function getNodeRoot(node) {
+  let cur = node;
+  while (cur && cur.father) {
+    cur = cur.father;
+  }
+  return cur || null;
+}
+
+function getComparePaneRoots() {
+  if (!compareEnabled || !comparePanes.length) return [];
+  const roots = [];
+  for (let i = 0; i < comparePanes.length; i++) {
+    if (comparePanes[i].viewData) {
+      roots.push(comparePanes[i].viewData);
+    }
+  }
+  return roots;
+}
+
+function getOtherPaneRoots(sourceNode) {
+  if (!compareEnabled || !comparePanes.length) return [];
+  const srcRoot = getNodeRoot(sourceNode);
+  const roots = [];
+  if (window.data && window.data !== srcRoot) {
+    roots.push(window.data);
+  }
+  for (let i = 0; i < comparePanes.length; i++) {
+    const r = comparePanes[i].viewData;
+    if (r && r !== srcRoot) {
+      roots.push(r);
+    }
+  }
+  return roots;
+}
+
+function getAncestorIdChain(node) {
+  const chain = [];
+  let cur = node ? node.father : null;
+  while (cur) {
+    const id = String(cur.id || "").trim().toLowerCase();
+    if (id) chain.push(id);
+    cur = cur.father;
+  }
+  return chain;
+}
+
+function scoreAncestorChain(chainA, chainB) {
+  let score = 0;
+  const len = Math.min(chainA.length, chainB.length);
+  for (let i = 0; i < len; i++) {
+    if (chainA[i] === chainB[i]) {
+      score += (len - i) * 10;
+    }
+  }
+  return score;
+}
+
+function collectNodesById(root, lowerId) {
+  const results = [];
+  if (!root) return results;
+  const stack = [root];
+  while (stack.length) {
+    const cur = stack.pop();
+    if (String(cur.id || "").trim().toLowerCase() === lowerId) {
+      results.push(cur);
+    }
+    if (cur.children && cur.children.length) {
+      for (let i = cur.children.length - 1; i >= 0; i--) {
+        stack.push(cur.children[i]);
+      }
+    }
+  }
+  return results;
+}
+
+function matchUnnamedChildStep(stepNode, targetParent) {
+  if (!stepNode || !stepNode.father || !targetParent) return null;
+  const srcParent = stepNode.father;
+  const srcSibs = srcParent.children || [];
+  const tgtSibs = targetParent.children || [];
+
+  // 1. Button / Progress / Trackbar state images match by reserved code
+  if (
+    stepNode.type === "image" &&
+    (srcParent.type === "button" ||
+      srcParent.type === "progress" ||
+      srcParent.type === "trackbar")
+  ) {
+    const res = castToNumber(stepNode.reserved);
+    return (
+      tgtSibs.find(
+        (c) => c.type === "image" && castToNumber(c.reserved) === res
+      ) || null
+    );
+  }
+
+  // 2. Animated image child match by animated-image order
+  if (
+    stepNode.type === "image" &&
+    (castToNumber(stepNode.style) & 0x10000) !== 0
+  ) {
+    const srcAnims = srcSibs.filter(
+      (c) => c.type === "image" && (castToNumber(c.style) & 0x10000) !== 0
+    );
+    const tgtAnims = tgtSibs.filter(
+      (c) => c.type === "image" && (castToNumber(c.style) & 0x10000) !== 0
+    );
+    const idx = srcAnims.indexOf(stepNode);
+    if (idx >= 0 && idx < tgtAnims.length) {
+      return tgtAnims[idx];
+    }
+  }
+
+  // 3. Unique unnamed child of same type under the matched parent
+  const srcSameType = srcSibs.filter(
+    (c) => c.type === stepNode.type && !String(c.id || "").trim()
+  );
+  const tgtSameType = tgtSibs.filter(
+    (c) => c.type === stepNode.type && !String(c.id || "").trim()
+  );
+  if (srcSameType.length === 1 && tgtSameType.length === 1) {
+    return tgtSameType[0];
+  }
+
+  // 4. Unnamed image with matching texture path
+  if (stepNode.type === "image" && stepNode.texture) {
+    const tex = String(stepNode.texture).replace(/\\/g, "/").toLowerCase();
+    const srcTexSibs = srcSameType.filter(
+      (c) => String(c.texture || "").replace(/\\/g, "/").toLowerCase() === tex
+    );
+    const tgtTexSibs = tgtSameType.filter(
+      (c) => String(c.texture || "").replace(/\\/g, "/").toLowerCase() === tex
+    );
+    const idx = srcTexSibs.indexOf(stepNode);
+    if (idx >= 0 && idx < tgtTexSibs.length) {
+      return tgtTexSibs[idx];
+    }
+  }
+
+  // 5. Unnamed string with matching text
+  if (stepNode.type === "string" && stepNode.text) {
+    const txt = String(stepNode.text);
+    const srcTxtSibs = srcSameType.filter((c) => String(c.text || "") === txt);
+    const tgtTxtSibs = tgtSameType.filter((c) => String(c.text || "") === txt);
+    const idx = srcTxtSibs.indexOf(stepNode);
+    if (idx >= 0 && idx < tgtTxtSibs.length) {
+      return tgtTxtSibs[idx];
+    }
+  }
+
+  return null;
+}
+
+function findMatchingNodeInTree(sourceNode, targetRoot, options) {
+  if (!sourceNode || !targetRoot) return null;
+  if (!sourceNode.father) return targetRoot;
+
+  const allowCrossType = !!(options && options.allowCrossType);
+  const srcId = String(sourceNode.id || "").trim().toLowerCase();
+
+  if (srcId) {
+    const matches = collectNodesById(targetRoot, srcId);
+    if (!matches.length) return null;
+    const sameType = matches.filter((n) => n.type === sourceNode.type);
+    const candidates = sameType.length
+      ? sameType
+      : allowCrossType
+      ? matches
+      : [];
+    if (!candidates.length) return null;
+    if (candidates.length === 1) return candidates[0];
+
+    const srcChain = getAncestorIdChain(sourceNode);
+    const srcRoot = getNodeRoot(sourceNode);
+    const srcPeers = collectNodesById(srcRoot, srcId).filter(
+      (n) => !sameType.length || n.type === sourceNode.type
+    );
+    const srcOcc = srcPeers.indexOf(sourceNode);
+
+    let best = candidates[0];
+    let bestScore = -1;
+    for (let i = 0; i < candidates.length; i++) {
+      const cand = candidates[i];
+      let score = scoreAncestorChain(srcChain, getAncestorIdChain(cand));
+      if (i === srcOcc) score += 1;
+      if (score > bestScore) {
+        bestScore = score;
+        best = cand;
+      }
+    }
+    return best;
+  }
+
+  // Unnamed widget: walk up to nearest named ancestor or root, then step down
+  const steps = [];
+  let anc = sourceNode;
+  while (anc && anc.father && !String(anc.id || "").trim()) {
+    steps.unshift(anc);
+    anc = anc.father;
+  }
+
+  const targetAnc = !anc.father
+    ? targetRoot
+    : findMatchingNodeInTree(anc, targetRoot, { allowCrossType: true });
+  if (!targetAnc) return null;
+
+  let curTgt = targetAnc;
+  for (let i = 0; i < steps.length; i++) {
+    curTgt = matchUnnamedChildStep(steps[i], curTgt);
+    if (!curTgt) return null;
+  }
+  return curTgt;
+}
+
+function applyButtonHoverStateToOthers(btnObj, stateKey) {
+  const others = getOtherPaneRoots(btnObj);
+  if (!others.length) return;
+  for (let i = 0; i < others.length; i++) {
+    const match = findMatchingNodeInTree(btnObj, others[i]);
+    if (!match || !match.div || match.div._lockedState) continue;
+    const imgs = getButtonStateImages(match);
+    if (!imgs.images.length) continue;
+    let targetImg = imgs.normal;
+    if (stateKey === "hover") targetImg = imgs.up || imgs.normal;
+    else if (stateKey === "down") targetImg = imgs.down || imgs.normal;
+    else if (stateKey === "disable") targetImg = imgs.disable || imgs.normal;
+    showButtonState(match, targetImg);
+  }
+}
+
+let treeVisibilitySyncTimer = null;
+
+function applyPrimaryTreeVisibility() {
+  $("[tree]").each(function (i, e) {
+    if (e.div) {
+      let $e = $(e);
+      let checked =
+        $e.is(":checked") || $e.attr("data-indeterminate") == "true";
+      e.div.style.visibility = checked ? "" : "hidden";
+    }
+  });
+}
+
+function scheduleTreeVisibilitySync() {
+  if (treeVisibilitySyncTimer != null) return;
+  treeVisibilitySyncTimer = setTimeout(function () {
+    treeVisibilitySyncTimer = null;
+    applyPrimaryTreeVisibility();
+    syncTreeVisibilityToComparePanes();
+  }, 0);
+}
+
+function syncTreeVisibilityToComparePanes(onlyPane) {
+  if (!compareEnabled || !comparePanes.length) return;
+  const targets = onlyPane ? [onlyPane] : comparePanes;
+  const treeInputs = $("[tree]");
+
+  for (let p = 0; p < targets.length; p++) {
+    const pane = targets[p];
+    if (!pane || !pane.viewData || !pane.viewEl) continue;
+
+    // Reset compare pane visibility to default (type=tree hidden, others visible)
+    const allEls = pane.viewEl.querySelectorAll("[uif]");
+    for (let k = 0; k < allEls.length; k++) {
+      allEls[k].style.visibility =
+        allEls[k].getAttribute("uif_type") === "tree" ? "hidden" : "";
+    }
+
+    // Apply unchecked (or explicitly checked tree) states from primary tree
+    treeInputs.each(function (i, e) {
+      if (!e.uif) return;
+      const $e = $(e);
+      const checked =
+        $e.is(":checked") || $e.attr("data-indeterminate") == "true";
+      if (!checked || e.uif.type === "tree") {
+        const match = findMatchingNodeInTree(e.uif, pane.viewData, {
+          allowCrossType: true,
+        });
+        if (match && match.div) {
+          match.div.style.visibility = checked ? "" : "hidden";
+        }
+      }
+    });
+  }
+}
+
+function syncPrimaryStatesToComparePane(pane) {
+  if (!pane || !pane.viewData || !window.data) return;
+
+  syncTreeVisibilityToComparePanes(pane);
+
+  const stack = [window.data];
+  while (stack.length) {
+    const cur = stack.pop();
+    if (cur.div) {
+      if (cur.type === "button" && cur.div._lockedState) {
+        const match = findMatchingNodeInTree(cur, pane.viewData);
+        if (match && match.div) {
+          setButtonLockedState(match, cur.div._lockedState, true);
+        }
+      } else if (
+        cur.type === "image" &&
+        (castToNumber(cur.style) & 0x10000) !== 0
+      ) {
+        const match = findMatchingNodeInTree(cur, pane.viewData);
+        if (match && match.div && getAnimatedFrames(match).length) {
+          if (cur.div._animIndex != null) {
+            showAnimatedFrame(match, cur.div._animIndex, true);
+          }
+          if (cur.div._animTimer) {
+            const fps = Math.max(0.5, castToNumber(cur.animFrame) || 6);
+            const matchFps = Math.max(0.5, castToNumber(match.animFrame) || 6);
+            if (Math.abs(matchFps - fps) >= 0.01) {
+              startImageAnimation(match, true);
+            }
+          }
+        }
+      } else if (
+        cur.type === "progress" &&
+        cur.div._progressPreview != null
+      ) {
+        const match = findMatchingNodeInTree(cur, pane.viewData);
+        if (match && match.div) {
+          applyProgressPreview(match, cur.div._progressPreview, true);
+        }
+      }
+    }
+    if (cur.children && cur.children.length) {
+      for (let i = 0; i < cur.children.length; i++) {
+        stack.push(cur.children[i]);
+      }
+    }
+  }
+
+  if (picked && picked.uif) {
+    const match = findMatchingNodeInTree(picked.uif, pane.viewData, {
+      allowCrossType: true,
+    });
+    if (match) {
+      if (match.div) {
+        $(match.div).addClass("picked");
+      }
+      appendSelectionOverlaysToView(pane.viewEl, pane.viewData, match);
     }
   }
 }
