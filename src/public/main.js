@@ -325,6 +325,7 @@ $("li.close").on("click", function () {
     renderToken++;
     clearAllAnimTimers();
     clearSelectionOverlays();
+    hidePropDiffTooltip();
     clearComparePanesContent();
     lastUploadedFile = null;
     resetUifBrowserSelection();
@@ -358,6 +359,7 @@ $(".discard").on("click", function () {
   renderToken++;
   clearAllAnimTimers();
   clearSelectionOverlays();
+  hidePropDiffTooltip();
   clearComparePanesContent();
   lastUploadedFile = null;
   resetUifBrowserSelection();
@@ -490,6 +492,7 @@ async function render(data, file, options) {
 
   clearAllAnimTimers();
   clearSelectionOverlays();
+  hidePropDiffTooltip();
   window.data = data;
   window.selectedFile = file;
   changed = false;
@@ -839,6 +842,7 @@ function formatCropPixelsInfo(uif) {
 }
 
 function treeClick(item) {
+  hidePropDiffTooltip();
   picked = item.children(".caption")[0];
   if (!picked || !picked.uif) {
     return;
@@ -1207,8 +1211,8 @@ function treeClick(item) {
     }
 
     let footer = p.footerHtml ? p.footerHtml() : "";
-    rows.push(`<div class="frame active">
-      <div class="heading">${p.category}</div>
+    rows.push(`<div class="frame active" data-category="${escapeHtmlAttr(p.category)}">
+      <div class="heading"><span class="heading-title">${p.category}</span></div>
       <div class="content">
         <div class="p-2">
           <div class="grid">
@@ -1392,6 +1396,8 @@ function treeClick(item) {
     showAlpha: true,
     chooseText: "pick",
   });
+
+  refreshControlsDiffIndicators();
 }
 
 function reverseChild(obj) {
@@ -2101,6 +2107,7 @@ document.body.ondrop = function dropHandler(ev) {
 function fileDrop() {
   clearAllAnimTimers();
   clearSelectionOverlays();
+  hidePropDiffTooltip();
   clearComparePanesContent();
   window.data = null;
   window.selectedFile = null;
@@ -3228,6 +3235,8 @@ function updateCompareVisibility() {
   viewPanesEl.classList.toggle("comparing", active);
   primaryPaneBarEl.style.display = active ? "flex" : "none";
   applyViewTransform();
+  refreshTreeDiffIndicators();
+  refreshControlsDiffIndicators();
 }
 
 function resetAllPaneWidths() {
@@ -3498,6 +3507,8 @@ function clearSingleComparePane(pane, message, badge) {
   pane.diffBtn.textContent = "Diff";
   pane.diffBtn.className = "button small secondary compare-diff-btn";
   setCompareMatchBadge(pane, badge || "");
+  refreshTreeDiffIndicators();
+  refreshControlsDiffIndicators();
 }
 
 function clearComparePanesContent() {
@@ -3693,7 +3704,34 @@ function scoreAncestorChain(chainA, chainB) {
   return score;
 }
 
-function collectNodesById(root, lowerId) {
+function buildNodeIdIndex(root) {
+  const map = new Map();
+  if (!root) return map;
+  const stack = [root];
+  while (stack.length) {
+    const cur = stack.pop();
+    const id = String(cur.id || "").trim().toLowerCase();
+    if (id) {
+      let arr = map.get(id);
+      if (!arr) {
+        arr = [];
+        map.set(id, arr);
+      }
+      arr.push(cur);
+    }
+    if (cur.children && cur.children.length) {
+      for (let i = cur.children.length - 1; i >= 0; i--) {
+        stack.push(cur.children[i]);
+      }
+    }
+  }
+  return map;
+}
+
+function collectNodesById(root, lowerId, idIndex) {
+  if (idIndex) {
+    return idIndex.get(lowerId) || [];
+  }
   const results = [];
   if (!root) return results;
   const stack = [root];
@@ -3794,10 +3832,12 @@ function findMatchingNodeInTree(sourceNode, targetRoot, options) {
   if (!sourceNode.father) return targetRoot;
 
   const allowCrossType = !!(options && options.allowCrossType);
+  const targetIdIndex = options && options.targetIdIndex;
+  const sourceIdIndex = options && options.sourceIdIndex;
   const srcId = String(sourceNode.id || "").trim().toLowerCase();
 
   if (srcId) {
-    const matches = collectNodesById(targetRoot, srcId);
+    const matches = collectNodesById(targetRoot, srcId, targetIdIndex);
     if (!matches.length) return null;
     const sameType = matches.filter((n) => n.type === sourceNode.type);
     const candidates = sameType.length
@@ -3810,7 +3850,7 @@ function findMatchingNodeInTree(sourceNode, targetRoot, options) {
 
     const srcChain = getAncestorIdChain(sourceNode);
     const srcRoot = getNodeRoot(sourceNode);
-    const srcPeers = collectNodesById(srcRoot, srcId).filter(
+    const srcPeers = collectNodesById(srcRoot, srcId, sourceIdIndex).filter(
       (n) => !sameType.length || n.type === sourceNode.type
     );
     const srcOcc = srcPeers.indexOf(sourceNode);
@@ -4219,12 +4259,16 @@ function findPrimaryNodeByCanonicalTrail(trail) {
   return cur;
 }
 
-function updateComparePaneDiff(pane) {
+function updateComparePaneDiff(pane, skipInlineRefresh) {
   if (!window.data || !pane.rawData) {
     pane.lastDiff = null;
     pane.diffBtn.disabled = true;
     pane.diffBtn.textContent = "Diff";
     pane.diffBtn.className = "button small secondary compare-diff-btn";
+    if (!skipInlineRefresh) {
+      refreshTreeDiffIndicators();
+      refreshControlsDiffIndicators();
+    }
     return;
   }
 
@@ -4240,15 +4284,560 @@ function updateComparePaneDiff(pane) {
     pane.diffBtn.textContent = `Diff (${diff.total})`;
     pane.diffBtn.className = "button small warning compare-diff-btn";
   }
+  if (!skipInlineRefresh) {
+    refreshTreeDiffIndicators();
+    refreshControlsDiffIndicators();
+  }
 }
 
 function refreshAllCompareDiffs() {
   for (let pane of comparePanes) {
     if (pane.rawData) {
-      updateComparePaneDiff(pane);
+      updateComparePaneDiff(pane, true);
+    }
+  }
+  refreshTreeDiffIndicators();
+  refreshControlsDiffIndicators();
+}
+
+/* ---------- Inline Tree & Property Diff Indicators + Focus Tooltip ---------- */
+const propDiffTooltipEl = document.getElementById("prop-diff-tooltip");
+let activeDiffCtrlEl = null;
+let activeDiffAnchorEl = null;
+let activeDiffViaHover = false;
+let hoveringPropDiffTooltip = false;
+let propDiffHideTimer = null;
+
+function getActiveComparePanesWithData() {
+  if (!compareEnabled || !comparePanes.length) return [];
+  return comparePanes.filter((p) => p && p.viewData);
+}
+
+function getNodePropDiffKeys(nodeA, nodeB) {
+  const keys = [];
+  for (let i = 0; i < DIFF_PROPS.length; i++) {
+    const spec = DIFF_PROPS[i];
+    if (diffNormValue(nodeA, spec) !== diffNormValue(nodeB, spec)) {
+      keys.push(spec.key);
+    }
+  }
+  return keys;
+}
+
+function refreshTreeDiffIndicators() {
+  $(".tree .tree-diff-badge, .tree .tree-diff-dot").remove();
+  if (!window.data) return;
+
+  const activePanes = getActiveComparePanesWithData();
+  if (!activePanes.length) return;
+
+  const srcIdIndex = buildNodeIdIndex(window.data);
+  const paneEntries = activePanes.map((pane) => ({
+    pane,
+    idIndex: buildNodeIdIndex(pane.viewData),
+  }));
+
+  function evaluateNode(node) {
+    let anyChildDiff = false;
+    if (node.children && node.children.length) {
+      for (let i = 0; i < node.children.length; i++) {
+        if (evaluateNode(node.children[i])) {
+          anyChildDiff = true;
+        }
+      }
+    }
+
+    const diffParts = [];
+    const missingClients = [];
+    const allDiffKeys = new Set();
+
+    for (let i = 0; i < paneEntries.length; i++) {
+      const { pane, idIndex } = paneEntries[i];
+      const match = findMatchingNodeInTree(node, pane.viewData, {
+        allowCrossType: true,
+        sourceIdIndex: srcIdIndex,
+        targetIdIndex: idIndex,
+      });
+      if (!match) {
+        missingClients.push(pane.client.label);
+      } else {
+        const keys = getNodePropDiffKeys(node, match);
+        if (keys.length) {
+          keys.forEach((k) => allDiffKeys.add(k));
+          diffParts.push(`${pane.client.label}: ${keys.join(", ")}`);
+        }
+      }
+    }
+
+    const hasOwnDiff = allDiffKeys.size > 0 || missingClients.length > 0;
+    if (node.tree) {
+      const $cap = node.tree.children("span.caption");
+      if ($cap.length) {
+        if (allDiffKeys.size > 0) {
+          const tipLines = diffParts.slice();
+          if (missingClients.length) {
+            tipLines.push(`Not in: ${missingClients.join(", ")}`);
+          }
+          const label = allDiffKeys.size > 1 ? `≠${allDiffKeys.size}` : "≠";
+          $(`<span class="tree-diff-badge"></span>`)
+            .text(label)
+            .attr("title", tipLines.join("\n"))
+            .appendTo($cap);
+        } else if (missingClients.length > 0) {
+          $(`<span class="tree-diff-badge missing">−</span>`)
+            .attr("title", `Not present in: ${missingClients.join(", ")}`)
+            .appendTo($cap);
+        } else if (anyChildDiff) {
+          $(`<span class="tree-diff-dot"></span>`)
+            .attr("title", "Contains child element(s) with differences")
+            .appendTo($cap);
+        }
+      }
+    }
+
+    return hasOwnDiff || anyChildDiff;
+  }
+
+  evaluateNode(window.data);
+}
+
+function formatTextDiffDisplay(str) {
+  if (str === "") return "(empty)";
+  if (/^\s|\s$/.test(str)) {
+    return `"${str.replace(/ /g, "·").replace(/\t/g, "→")}"`;
+  }
+  return `"${str}"`;
+}
+
+function readControlDescriptor(ctrlEl) {
+  const $ctrl = $(ctrlEl);
+  const $row = $ctrl.closest(".row");
+  const $frame = $ctrl.closest(".frame");
+  const key = $ctrl.attr("key") || "";
+  const tag = (ctrlEl.tagName || "").toLowerCase();
+  const type = tag === "select" ? "select" : ($ctrl.attr("type") || "text").toLowerCase();
+  const bitAttr = $ctrl.attr("data-bit");
+  const maskAttr = $ctrl.attr("data-mask");
+  const category = $frame.attr("data-category") || "";
+  const captionEl = $row.find(".cell-5").clone();
+  captionEl.find(".prop-diff-badge").remove();
+  const caption = captionEl.text().trim() || key;
+
+  return {
+    key,
+    type,
+    bit: bitAttr != null ? Number(bitAttr) >>> 0 : null,
+    mask: maskAttr != null ? Number(maskAttr) >>> 0 : null,
+    category,
+    caption,
+    readonly: $ctrl.prop("readonly") || $ctrl.prop("disabled"),
+    ctrlEl,
+  };
+}
+
+function extractControlFieldValue(node, desc) {
+  if (desc.bit != null) {
+    const flags = castToNumber(access(node, desc.key)) >>> 0;
+    const on = (flags & desc.bit) !== 0;
+    return {
+      raw: on,
+      norm: on,
+      display: on ? "Enabled" : "Disabled",
+    };
+  }
+
+  if (desc.mask != null) {
+    const flags = castToNumber(access(node, desc.key)) >>> 0;
+    const masked = (flags & desc.mask) >>> 0;
+    let label = `0x${masked.toString(16)}`;
+    const $opt = $(desc.ctrlEl).find(`option[value="${masked}"]`);
+    if ($opt.length) {
+      label = $opt.text();
+    } else if ($(desc.ctrlEl).find("option").length) {
+      label = `${$(desc.ctrlEl).find("option").first().text()} (raw 0x${masked.toString(16)})`;
+    }
+    return {
+      raw: masked,
+      norm: masked,
+      display: label,
+    };
+  }
+
+  if (desc.type === "color") {
+    const raw = access(node, desc.key);
+    const c = Array.isArray(raw)
+      ? [
+          castToNumber(raw[0]),
+          castToNumber(raw[1]),
+          castToNumber(raw[2]),
+          raw[3] != null ? castToNumber(raw[3]) : 255,
+        ]
+      : [255, 255, 255, 255];
+    const alpha = Math.round((c[3] / 255) * 100) / 100;
+    return {
+      raw: c,
+      norm: c.join(","),
+      display: `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${alpha})`,
+      color: c,
+    };
+  }
+
+  if (desc.type === "number") {
+    const num = castToNumber(access(node, desc.key));
+    const isFloat = desc.key.startsWith("crop.") || desc.key === "animFrame";
+    const norm = isFloat ? Math.round(num * 1e6) / 1e6 : num;
+    let display = isFloat ? String(Math.round(num * 1e6) / 1e6) : String(num);
+    if (desc.key.startsWith("crop.") && node.div && node.div._textureSize) {
+      const isX = desc.key === "crop.left" || desc.key === "crop.right";
+      const dim = isX ? node.div._textureSize.width : node.div._textureSize.height;
+      display += ` (${Math.round(num * dim)}px)`;
+    }
+    return { raw: num, norm, display };
+  }
+
+  const raw = access(node, desc.key);
+  const str = raw == null ? "" : String(raw);
+  return {
+    raw: str,
+    norm: str,
+    display: formatTextDiffDisplay(str),
+  };
+}
+
+function computeControlFieldDiffs(uif, desc, matchedPanes) {
+  if (!uif || !desc || !desc.key || !matchedPanes.length) return [];
+  const valA = extractControlFieldValue(uif, desc);
+  const diffs = [];
+
+  for (let i = 0; i < matchedPanes.length; i++) {
+    const { pane, match } = matchedPanes[i];
+    if (!match) continue;
+    const valB = extractControlFieldValue(match, desc);
+    if (valA.norm !== valB.norm) {
+      let delta = null;
+      if (
+        desc.type === "number" &&
+        desc.bit == null &&
+        desc.mask == null &&
+        !desc.key.startsWith("crop.") &&
+        desc.key !== "style"
+      ) {
+        const d = Math.round((valB.raw - valA.raw) * 1000) / 1000;
+        if (d !== 0) delta = d > 0 ? `+${d}` : String(d);
+      }
+      diffs.push({
+        clientLabel: pane.client.label,
+        clientDir: pane.client.dir,
+        file: pane.currentFile,
+        raw: valB.raw,
+        display: valB.display,
+        color: valB.color || null,
+        delta,
+      });
+    }
+  }
+
+  return diffs;
+}
+
+function applyDiffValueToControl(ctrlEl, desc, rawVal) {
+  if (!ctrlEl || !desc || desc.readonly) return;
+  const $ctrl = $(ctrlEl);
+  if (desc.bit != null) {
+    $ctrl.prop("checked", !!rawVal).trigger("change");
+  } else if (desc.mask != null) {
+    $ctrl.val(String(rawVal)).trigger("change");
+  } else if (desc.type === "color" && Array.isArray(rawVal)) {
+    const a = rawVal[3] != null ? rawVal[3] / 255 : 1;
+    $ctrl.spectrum("set", `rgba(${rawVal[0]}, ${rawVal[1]}, ${rawVal[2]}, ${a})`);
+    $ctrl.trigger("change");
+  } else {
+    $ctrl.val(rawVal == null ? "" : String(rawVal)).trigger("change");
+  }
+}
+
+function repositionPropDiffTooltip() {
+  if (!propDiffTooltipEl || !propDiffTooltipEl.classList.contains("open") || !activeDiffAnchorEl) {
+    return;
+  }
+  if (!document.body.contains(activeDiffAnchorEl)) {
+    hidePropDiffTooltip();
+    return;
+  }
+
+  const otherHalf = document.querySelector(".other-half");
+  const rect = activeDiffAnchorEl.getBoundingClientRect();
+  if (otherHalf) {
+    const halfRect = otherHalf.getBoundingClientRect();
+    if (rect.bottom < halfRect.top || rect.top > halfRect.bottom) {
+      hidePropDiffTooltip();
+      return;
+    }
+  }
+
+  const tipW = propDiffTooltipEl.offsetWidth || 260;
+  const tipH = propDiffTooltipEl.offsetHeight || 64;
+  let left = rect.right + 12;
+  if (left + tipW > window.innerWidth - 12) {
+    left = Math.max(12, window.innerWidth - tipW - 12);
+  }
+  const anchorMidY = rect.top + rect.height / 2;
+  let top = Math.round(anchorMidY - tipH / 2);
+  top = Math.max(54, Math.min(window.innerHeight - tipH - 12, top));
+
+  const arrowTop = Math.max(10, Math.min(tipH - 22, Math.round(anchorMidY - top - 6)));
+  propDiffTooltipEl.style.left = left + "px";
+  propDiffTooltipEl.style.top = top + "px";
+  propDiffTooltipEl.style.setProperty("--arrow-top", arrowTop + "px");
+}
+
+function hidePropDiffTooltip() {
+  if (propDiffHideTimer) {
+    clearTimeout(propDiffHideTimer);
+    propDiffHideTimer = null;
+  }
+  activeDiffCtrlEl = null;
+  activeDiffAnchorEl = null;
+  activeDiffViaHover = false;
+  if (propDiffTooltipEl) {
+    propDiffTooltipEl.classList.remove("open");
+    propDiffTooltipEl.setAttribute("aria-hidden", "true");
+  }
+}
+
+function scheduleHidePropDiffTooltip() {
+  if (propDiffHideTimer) clearTimeout(propDiffHideTimer);
+  propDiffHideTimer = setTimeout(function () {
+    propDiffHideTimer = null;
+    if (hoveringPropDiffTooltip) return;
+    if (activeDiffCtrlEl && document.activeElement === activeDiffCtrlEl) return;
+    hidePropDiffTooltip();
+  }, 120);
+}
+
+function showPropDiffTooltipForControl(ctrlEl, anchorEl, options) {
+  if (!propDiffTooltipEl || !ctrlEl) return;
+  const diffs = ctrlEl._propDiffs;
+  const desc = ctrlEl._propDesc;
+  if (!diffs || !diffs.length || !desc) {
+    if (activeDiffCtrlEl === ctrlEl) hidePropDiffTooltip();
+    return;
+  }
+
+  if (propDiffHideTimer) {
+    clearTimeout(propDiffHideTimer);
+    propDiffHideTimer = null;
+  }
+
+  activeDiffCtrlEl = ctrlEl;
+  activeDiffAnchorEl = anchorEl || ctrlEl;
+  activeDiffViaHover = !!(options && options.hover);
+
+  const fieldTitle = desc.category
+    ? `${desc.category}.${desc.caption}`
+    : desc.caption;
+  const countLabel =
+    diffs.length === 1 ? "1 client differs" : `${diffs.length} clients differ`;
+
+  const rowsHtml = diffs
+    .map((d, idx) => {
+      const swatchHtml = d.color
+        ? `<span class="prop-diff-tip-swatch" style="background: rgba(${d.color[0]}, ${d.color[1]}, ${d.color[2]}, ${d.color[3] / 255})"></span>`
+        : "";
+      const deltaHtml = d.delta
+        ? `<span class="prop-diff-tip-delta">(${escapeHtmlAttr(d.delta)})</span>`
+        : "";
+      const useBtnHtml = desc.readonly
+        ? ""
+        : `<button type="button" class="prop-diff-use-btn" data-diff-idx="${idx}" title="Apply ${escapeHtmlAttr(d.clientLabel)} value">Use</button>`;
+      return `<div class="prop-diff-tip-row">
+        <span class="prop-diff-tip-client" title="${escapeHtmlAttr(d.file || "")}">${escapeHtmlAttr(d.clientLabel)}</span>
+        ${swatchHtml}
+        <span class="prop-diff-tip-val">${escapeHtmlAttr(d.display)}${deltaHtml}</span>
+        ${useBtnHtml}
+      </div>`;
+    })
+    .join("");
+
+  propDiffTooltipEl.innerHTML =
+    `<div class="prop-diff-tip-head">` +
+    `<span class="prop-diff-tip-field">${escapeHtmlAttr(fieldTitle)}</span>` +
+    `<span>${countLabel}</span>` +
+    `</div>` +
+    `<div class="prop-diff-tip-rows">${rowsHtml}</div>`;
+
+  propDiffTooltipEl.classList.add("open");
+  propDiffTooltipEl.setAttribute("aria-hidden", "false");
+  repositionPropDiffTooltip();
+}
+
+function refreshControlsDiffIndicators() {
+  const $controls = $(".controls");
+  $controls.find(".controls-missing-banner").remove();
+  $controls.find(".frame-diff-pill").remove();
+  $controls.find(".prop-diff-badge").remove();
+  $controls.find(".row.prop-row-diff").removeClass("prop-row-diff");
+  $controls.find("input[key], select[key]").each(function () {
+    this._propDiffs = null;
+    this._propDesc = null;
+  });
+
+  if (!picked || !picked.uif) {
+    hidePropDiffTooltip();
+    return;
+  }
+
+  const activePanes = getActiveComparePanesWithData();
+  if (!activePanes.length) {
+    hidePropDiffTooltip();
+    return;
+  }
+
+  const uif = picked.uif;
+  const matchedPanes = [];
+  const missingLabels = [];
+  for (let i = 0; i < activePanes.length; i++) {
+    const pane = activePanes[i];
+    const match = findMatchingNodeInTree(uif, pane.viewData, {
+      allowCrossType: true,
+    });
+    if (match) {
+      matchedPanes.push({ pane, match });
+    } else {
+      missingLabels.push(pane.client.label);
+    }
+  }
+
+  if (missingLabels.length) {
+    $(`<div class="controls-missing-banner"></div>`)
+      .text(`Not present in: ${missingLabels.join(", ")}`)
+      .prependTo($controls);
+  }
+
+  $controls.find(".frame").each(function () {
+    const $frame = $(this);
+    let frameDiffCount = 0;
+
+    $frame.find("input[key], select[key]").each(function () {
+      const desc = readControlDescriptor(this);
+      const diffs = computeControlFieldDiffs(uif, desc, matchedPanes);
+      this._propDesc = desc;
+      this._propDiffs = diffs;
+
+      if (diffs.length) {
+        frameDiffCount++;
+        const $row = $(this).closest(".row");
+        $row.addClass("prop-row-diff");
+        const summary = diffs
+          .map((d) => `${d.clientLabel}: ${d.display}`)
+          .join("\n");
+        const $badge = $(`<span class="prop-diff-badge">≠</span>`)
+          .attr("title", summary);
+        $badge[0]._targetCtrl = this;
+        $row.find(".cell-5").append($badge);
+      }
+    });
+
+    if (frameDiffCount > 0) {
+      const $heading = $frame.children(".heading");
+      $(`<span class="frame-diff-pill"></span>`)
+        .text(`${frameDiffCount} ≠`)
+        .attr("title", `${frameDiffCount} differing field(s) in compared client(s)`)
+        .appendTo($heading);
+    }
+  });
+
+  if (activeDiffCtrlEl) {
+    if (
+      document.body.contains(activeDiffCtrlEl) &&
+      activeDiffCtrlEl._propDiffs &&
+      activeDiffCtrlEl._propDiffs.length
+    ) {
+      showPropDiffTooltipForControl(activeDiffCtrlEl, activeDiffAnchorEl, {
+        hover: activeDiffViaHover,
+      });
+    } else {
+      hidePropDiffTooltip();
     }
   }
 }
+
+(function initPropDiffTooltipEvents() {
+  if (!propDiffTooltipEl) return;
+
+  $(".controls").on("focusin", "input[key], select[key]", function () {
+    if (this._propDiffs && this._propDiffs.length) {
+      showPropDiffTooltipForControl(this, this, { hover: false });
+    } else {
+      hidePropDiffTooltip();
+    }
+  });
+
+  $(".controls").on("focusout", "input[key], select[key]", function () {
+    if (activeDiffCtrlEl === this) {
+      scheduleHidePropDiffTooltip();
+    }
+  });
+
+  $(".controls").on("mouseenter click", ".prop-diff-badge", function () {
+    const ctrl = this._targetCtrl;
+    if (!ctrl || !ctrl._propDiffs || !ctrl._propDiffs.length) return;
+    let anchor = ctrl;
+    if ($(ctrl).attr("type") === "color") {
+      const $rep = $(ctrl).siblings(".sp-replacer");
+      if ($rep.length) anchor = $rep[0];
+    }
+    showPropDiffTooltipForControl(ctrl, anchor, { hover: true });
+  });
+
+  $(".controls").on("mouseleave", ".prop-diff-badge", function () {
+    if (activeDiffViaHover) {
+      scheduleHidePropDiffTooltip();
+    }
+  });
+
+  $(".controls").on("mouseenter click", ".sp-replacer", function () {
+    const $colorInput = $(this).siblings('input[type="color"][key]');
+    if (!$colorInput.length) return;
+    const ctrl = $colorInput[0];
+    if (ctrl._propDiffs && ctrl._propDiffs.length) {
+      showPropDiffTooltipForControl(ctrl, this, { hover: true });
+    }
+  });
+
+  $(".controls").on("mouseleave", ".sp-replacer", function () {
+    if (activeDiffViaHover) {
+      scheduleHidePropDiffTooltip();
+    }
+  });
+
+  propDiffTooltipEl.addEventListener("mouseenter", function () {
+    hoveringPropDiffTooltip = true;
+    if (propDiffHideTimer) {
+      clearTimeout(propDiffHideTimer);
+      propDiffHideTimer = null;
+    }
+  });
+
+  propDiffTooltipEl.addEventListener("mouseleave", function () {
+    hoveringPropDiffTooltip = false;
+    scheduleHidePropDiffTooltip();
+  });
+
+  propDiffTooltipEl.addEventListener("mousedown", function (e) {
+    const btn = e.target.closest(".prop-diff-use-btn");
+    if (!btn || !activeDiffCtrlEl || !activeDiffCtrlEl._propDiffs) return;
+    e.preventDefault();
+    const idx = Number(btn.getAttribute("data-diff-idx"));
+    const entry = activeDiffCtrlEl._propDiffs[idx];
+    if (entry) {
+      applyDiffValueToControl(activeDiffCtrlEl, activeDiffCtrlEl._propDesc, entry.raw);
+    }
+  });
+
+  $(".other-half").on("scroll", repositionPropDiffTooltip);
+  window.addEventListener("resize", repositionPropDiffTooltip);
+})();
 
 /* ---------- Diff Modal UI ---------- */
 const diffModalEl = document.getElementById("diff-modal");
